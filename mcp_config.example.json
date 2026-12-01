@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "zoom-g1x-four": {
+      "command": "<CAMINHO_DO_PROJETO>\\.venv\\Scripts\\python.exe",
+      "args": [
+        "<CAMINHO_DO_PROJETO>\\src\\server.py"
+      ],
+      "env": {
+        "ZOOM_EXPORT_DIR": "<CAMINHO_DO_PROJETO>\\patches"
+      }
+    }
+  }
+}

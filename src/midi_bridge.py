@@ -1,0 +1,268 @@
+from contextlib import contextmanager
+import os
+import struct
+import time
+import zlib
+import mido
+from catalog import EFFECTS_CATALOG
+from validator import PatchConfig
+
+# Cabeçalho SysEx da família Zoom G1/G1X Four (ZT2)
+ZOOM_SYSEX_HEADER = [0x52, 0x00, 0x6E]
+SYSEX_EDITOR_ON = ZOOM_SYSEX_HEADER + [0x50]
+SYSEX_EDITOR_OFF = ZOOM_SYSEX_HEADER + [0x51]
+
+# Tamanho fixo do buffer de patch e tamanho de banco no protocolo zoom-zt2 (G1/G1X Four)
+ZT2_PATCH_BUFFER_SIZE = 760
+ZT2_BANK_SIZE = 10
+# Máscara de dispositivo alvo no cabeçalho PTCF (0x20 = Zoom G1X Four)
+G1X_FOUR_TARGET_MASK = 0x00000020
+# Bloco PPRM padrão de fábrica da G1X Four (volume 100, tempo 120, sem roteamento extra)
+DEFAULT_PPRM_DATA = bytes.fromhex("0000000000000000b20c0100")
+# Largura em bits dos 8 parâmetros dentro de cada entrada EDTB de 24 bytes (little-endian)
+EDTB_PARAM_BIT_WIDTHS = (12, 12, 12, 12, 12, 8, 8, 8)
+
+
+def encode_7bit(data: bytes) -> list[int]:
+    """
+    Codifica dados binários 8-bit para o formato SysEx 7-bit da família Zoom ZT2.
+    A cada grupo de até 7 bytes, um byte de cabeçalho precede o bloco carregando os
+    MSBs (bit 7) de cada byte nas posições 6..0, seguido pelos bytes mascarados com 0x7F.
+    """
+    encoded: list[int] = []
+    for i in range(0, len(data), 7):
+        chunk = data[i : i + 7]
+        high_bits = 0
+        payload = []
+        for idx, byte in enumerate(chunk):
+            if byte & 0x80:
+                high_bits |= 1 << (6 - idx)
+            payload.append(byte & 0x7F)
+        encoded.append(high_bits)
+        encoded.extend(payload)
+    return encoded
+
+
+def decode_7bit(data: list[int] | bytes) -> bytes:
+    """Decodifica payload SysEx 7-bit da família Zoom ZT2 de volta para bytes 8-bit."""
+    decoded = bytearray()
+    i = 0
+    total = len(data)
+    while i < total:
+        high_bits = data[i]
+        i += 1
+        for idx in range(7):
+            if i >= total:
+                break
+            byte = data[i] | (((high_bits >> (6 - idx)) & 1) << 7)
+            decoded.append(byte)
+            i += 1
+    return bytes(decoded)
+
+
+def _pack_edtb_entry(effect_id: int, enabled: bool, param_values: list[int]) -> bytes:
+    """
+    Empacota uma entrada EDTB de 24 bytes (192 bits little-endian) da família Zoom ZT2:
+      - bit 0: enabled (1 bit)
+      - bits 1..28: effect_id (28 bits)
+      - bit 29: reservado (0)
+      - bits 30..113: param1..param8 (12, 12, 12, 12, 12, 8, 8, 8 bits)
+      - bits 114..191: padding (0)
+    """
+    value = 1 if enabled else 0
+    value |= (effect_id & 0x0FFFFFFF) << 1
+
+    bit_pos = 30
+    for idx, width in enumerate(EDTB_PARAM_BIT_WIDTHS):
+        p_val = param_values[idx] if idx < len(param_values) else 0
+        mask = (1 << width) - 1
+        value |= (p_val & mask) << bit_pos
+        bit_pos += width
+
+    return value.to_bytes(24, byteorder="little")
+
+
+def build_zptc_binary(patch: PatchConfig) -> bytes:
+    """
+    Compila um PatchConfig para o formato binário oficial PTCF (.zptc) da Zoom G1X Four,
+    compatível com o projeto zoom-zt2 e com o comando SysEx 0x28.
+    Sempre empacota os 5 slots nativos (preenchendo slots vazios com 0x00000000).
+    """
+    max_slots = 5
+
+    # Lista de 5 IDs reais de 32-bit (little-endian) e 5 entradas EDTB bit-packed de 24 bytes
+    effect_ids_buf = bytearray()
+    edtb_buf = bytearray()
+
+    for i in range(max_slots):
+        if i < len(patch.effects):
+            slot_cfg = patch.effects[i]
+            spec = EFFECTS_CATALOG[slot_cfg.effect_id]
+            effect_ids_buf.extend(struct.pack("<I", spec.zoom_id))
+
+            param_values = [0] * 8
+            for p_spec in spec.params:
+                param_values[p_spec.index] = slot_cfg.params[p_spec.name]
+
+            edtb_buf.extend(_pack_edtb_entry(spec.zoom_id, slot_cfg.enabled, param_values))
+        else:
+            effect_ids_buf.extend(struct.pack("<I", 0))
+            edtb_buf.extend(b"\x00" * 24)
+
+    # Nome do patch em exatamente 10 caracteres ASCII (espaço à direita)
+    name_bytes = patch.name.encode("ascii", errors="ignore")[:10].ljust(10, b" ")
+
+    # Sub-blocos após a lista de IDs: TXJ1, TXE1, EDTB, PPRM
+    chunks = bytearray()
+    chunks.extend(b"TXJ1" + struct.pack("<I", 0))
+    chunks.extend(b"TXE1" + struct.pack("<I", 0))
+    chunks.extend(b"EDTB" + struct.pack("<I", len(edtb_buf)) + edtb_buf)
+    chunks.extend(b"PPRM" + struct.pack("<I", len(DEFAULT_PPRM_DATA)) + DEFAULT_PPRM_DATA)
+
+    # Corpo após os 8 primeiros bytes ("PTCF" + total_size)
+    ptcf_body = bytearray()
+    ptcf_body.extend(struct.pack("<I", 1))  # Versão do container PTCF
+    ptcf_body.extend(struct.pack("<I", max_slots))  # Sempre 5 slots nativos na G1X Four
+    ptcf_body.extend(struct.pack("<I", G1X_FOUR_TARGET_MASK))  # Target G1X Four (0x20)
+    ptcf_body.extend(b"\x00" * 6)  # Padding/reservado (6 bytes)
+    ptcf_body.extend(name_bytes)  # Nome do patch (10 bytes ASCII)
+    ptcf_body.extend(effect_ids_buf)  # IDs dos efeitos (5 * 4 = 20 bytes)
+    ptcf_body.extend(chunks)
+
+    total_size = 8 + len(ptcf_body)
+    return b"PTCF" + struct.pack("<I", total_size) + bytes(ptcf_body)
+
+
+class ZoomMidiBridge:
+    """Gerencia a comunicação USB-MIDI e a exportação de patches."""
+
+    def __init__(self, export_dir: str = "patches"):
+        self.export_dir = export_dir
+        os.makedirs(self.export_dir, exist_ok=True)
+
+    def _find_zoom_ports(self):
+        outs = [p for p in mido.get_output_names() if "ZOOM" in p.upper()]
+        ins = [p for p in mido.get_input_names() if "ZOOM" in p.upper()]
+        return (outs[0] if outs else None), (ins[0] if ins else None)
+
+    def is_connected(self) -> bool:
+        out_p, _ = self._find_zoom_ports()
+        return out_p is not None
+
+    @contextmanager
+    def _editor_session(self):
+        """
+        Abre a porta MIDI de saída da Zoom G1X Four em Editor Mode (0x50) e garante,
+        via try...finally, o envio de saída do Editor Mode (0x51) e o fechamento seguro
+        da porta mesmo em caso de exceção no meio da transmissão.
+        """
+        out_p, _ = self._find_zoom_ports()
+        if not out_p:
+            raise RuntimeError("Zoom G1X Four não encontrada nas portas MIDI de saída.")
+
+        port = mido.open_output(out_p)
+        try:
+            port.send(mido.Message("sysex", data=SYSEX_EDITOR_ON))
+            time.sleep(0.08)
+            yield port
+        finally:
+            try:
+                port.send(mido.Message("sysex", data=SYSEX_EDITOR_OFF))
+                time.sleep(0.05)
+            except Exception:
+                pass
+            finally:
+                try:
+                    port.close()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def _slot_to_bank_loc(slot: int) -> tuple[int, int, int]:
+        """
+        Converte a numeração real do visor da G1X Four (10 a 59) para o índice interno
+        (0 a 49), banco (0 a 4) e posição no banco (0 a 9).
+        """
+        if not (10 <= slot <= 59):
+            raise ValueError(f"Slot {slot} inválido: use a numeração real do visor (10 a 59).")
+        internal_index = slot - 10
+        bank = internal_index // ZT2_BANK_SIZE
+        loc = internal_index % ZT2_BANK_SIZE
+        return internal_index, bank, loc
+
+    def switch_to_slot(self, slot: int) -> bool:
+        """Envia Bank Select (CC 32) + Program Change para mudar o patch ativo no visor (10 a 59)."""
+        if not self.is_connected():
+            return False
+
+        _, bank, loc = self._slot_to_bank_loc(slot)
+        with self._editor_session() as port:
+            port.send(mido.Message("control_change", control=32, value=bank))
+            port.send(mido.Message("program_change", program=loc))
+            time.sleep(0.08)
+        return True
+
+    def deploy_patch(self, patch: PatchConfig, dry_run: bool = False) -> dict:
+        """
+        Salva o .zptc localmente e grava o patch PTCF permanentemente na memória Flash
+        do slot alvo (numeração do visor: 10 a 59) usando o protocolo oficial zoom-zt2
+        (SysEx 0x45 + CRC-32 invertido).
+        """
+        zptc_bytes = build_zptc_binary(patch)
+        safe_filename = f"slot_{patch.slot:02d}_{patch.name.strip().replace(' ', '_')}.zptc"
+        file_path = os.path.join(self.export_dir, safe_filename)
+
+        with open(file_path, "wb") as f:
+            f.write(zptc_bytes)
+
+        sent_live = False
+        if not dry_run and self.is_connected():
+            # Preenche o buffer PTCF para 760 bytes e aplica codificação 7-bit do protocolo ZT2
+            padded_ptcf = zptc_bytes.ljust(ZT2_PATCH_BUFFER_SIZE, b"\x00")
+            encoded_payload = encode_7bit(padded_ptcf)
+
+            # Checksum oficial zoom-zt2: CRC-32 invertido sobre os 760 bytes em 5 bytes 7-bit LE
+            crc = (~zlib.crc32(padded_ptcf)) & 0xFFFFFFFF
+            crc_bytes = [(crc >> (7 * i)) & 0x7F for i in range(5)]
+
+            _, bank, loc = self._slot_to_bank_loc(patch.slot)
+            psize = ZT2_PATCH_BUFFER_SIZE
+
+            # Pacote SysEx 0x45 oficial (equivalente ao zoomzt2.py -P)
+            flash_upload_packet = (
+                ZOOM_SYSEX_HEADER
+                + [
+                    0x45,
+                    0x00,
+                    0x00,
+                    bank & 0x7F,
+                    (bank >> 7) & 0x7F,
+                    loc & 0x7F,
+                    (loc >> 7) & 0x7F,
+                    psize & 0x7F,
+                    (psize >> 7) & 0x7F,
+                ]
+                + encoded_payload
+                + crc_bytes
+            )
+
+            with self._editor_session() as port:
+                # 1. Grava o patch PTCF diretamente na memória Flash do slot (SysEx 0x45)
+                port.send(mido.Message("sysex", data=flash_upload_packet))
+                time.sleep(0.25)
+
+                # 2. Seleciona o slot recém-gravado para carregar e exibir no visor LCD
+                port.send(mido.Message("control_change", control=32, value=bank))
+                port.send(mido.Message("program_change", program=loc))
+                time.sleep(0.1)
+
+            sent_live = True
+
+        return {
+            "status": "success",
+            "slot": patch.slot,
+            "patch_name": patch.name.strip(),
+            "saved_file": file_path,
+            "sent_to_hardware": sent_live,
+            "dsp_usage_percent": sum(EFFECTS_CATALOG[e.effect_id].dsp_cost for e in patch.effects),
+        }
