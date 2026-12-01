@@ -106,6 +106,12 @@ O agente consultará o catálogo, validará o orçamento de DSP, exportará o ar
 
 ---
 
+## Roadmap & Próximos Passos
+
+As próximas etapas técnicas (calibração de índices EDTB via dump `0x29`, padronização de *gain staging*, front-end visual em `web/` e gravação da demo) estão acompanhadas em [TODO.md](TODO.md).
+
+---
+
 ## Créditos & Engenharia Reversa Open-Source
 
 Este projeto só foi possível graças ao trabalho de engenharia reversa da comunidade open-source em torno dos pedais Zoom — em especial ao projeto **[zoom-zt2](https://github.com/mungewell/zoom-zt2)**, criado em Python por **Simon Wood (`mungewell`)** e mantido com contribuições da comunidade.

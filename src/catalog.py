@@ -1,3 +1,6 @@
+# TODO(hardware-dump): Validar os índices reais (0..7) dos parâmetros EDTB e os valores padrão
+# de gain staging (VOL/Level 70-85, GAIN >= 45-50) via dump SysEx 0x29 do slot 17 ajustado
+# manualmente na Zoom G1X Four (ver TODO.md).
 from typing import Dict, List, Literal
 from pydantic import BaseModel
 
@@ -37,6 +40,8 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="DEPTH", min_val=0, max_val=100, default=100, index=2),
         ],
     ),
+    # TODO(hardware-dump): Validar via dump SysEx 0x29 do slot 17 os índices exatos (0..7) dos knobs
+    # do TS_DRIVE (incluindo BOOST) e confirmar os defaults seguros de gain staging (VOL 70-85).
     "TS_DRIVE": EffectSpec(
         id="TS_DRIVE",
         zoom_name="TS Drive",
@@ -76,6 +81,8 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=4),
         ],
     ),
+    # TODO(hardware-dump): Validar via dump SysEx 0x29 do slot 17 os índices exatos (0..7) dos knobs
+    # do RECTI_ORG (incluindo PRES) e confirmar os defaults seguros de gain staging (VOL 70-85, GAIN >= 65).
     "RECTI_ORG": EffectSpec(
         id="RECTI_ORG",
         zoom_name="RECTI ORG",
