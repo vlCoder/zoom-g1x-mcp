@@ -103,3 +103,18 @@ No chat do Antigravity, invoque a skill `@guitar-tone-engineer` descrevendo o ti
 > *"Usando @guitar-tone-engineer, cria um timbre estilo Ocean Avenue do Yellowcard em Drop D no slot 17."*
 
 O agente consultará o catálogo, validará o orçamento de DSP, exportará o arquivo `.zptc` em `patches/` e gravará o timbre permanentemente na memória Flash da Zoom G1X Four.
+
+---
+
+## Créditos & Engenharia Reversa Open-Source
+
+Este projeto só foi possível graças ao trabalho de engenharia reversa da comunidade open-source em torno dos pedais Zoom — em especial ao projeto **[zoom-zt2](https://github.com/mungewell/zoom-zt2)**, criado em Python por **Simon Wood (`mungewell`)** e mantido com contribuições da comunidade.
+
+Toda a base técnica de comunicação com a família **Zoom ZT2** implementada em [src/midi_bridge.py](src/midi_bridge.py) foi inspirada e validada a partir dessa documentação e código open-source, incluindo:
+
+- A estrutura do container binário **PTCF** (`.zptc`) e seus blocos (`TXJ1`, `TXE1`, `EDTB`, `PPRM`);
+- O empacotamento **EDTB de 192 bits** (24 bytes little-endian por slot) para estado, ID do efeito e parâmetros dos knobs;
+- A **codificação 7-bit** sobre o buffer de 760 bytes para transporte seguro via MIDI SysEx;
+- O protocolo **SysEx `0x45`** de gravação permanente na memória Flash com trailer de 5 bytes de **CRC-32 invertido** (equivalente ao `zoomzt2.py -P`).
+
+Nosso agradecimento a Simon Wood (`mungewell`) e a todos os contribuidores do [mungewell/zoom-zt2](https://github.com/mungewell/zoom-zt2) por documentarem e compartilharem esse conhecimento com a comunidade.
