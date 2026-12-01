@@ -49,6 +49,19 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=2),
         ],
     ),
+    "NYC_MUFF": EffectSpec(
+        id="NYC_MUFF",
+        zoom_name="NYC Muff",
+        zoom_id=0x030000D0,
+        category="DRIVE",
+        dsp_cost=14,
+        params=[
+            ParamSpec(name="SUSTAIN", min_val=0, max_val=100, default=70, index=0),
+            ParamSpec(name="TONE", min_val=0, max_val=100, default=55, index=1),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=2),
+            ParamSpec(name="BAL", min_val=0, max_val=100, default=100, index=3),
+        ],
+    ),
     "MS_800": EffectSpec(
         id="MS_800",
         zoom_name="MS 800",
@@ -56,11 +69,11 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         category="AMP",
         dsp_cost=38,
         params=[
-            ParamSpec(name="BASS", min_val=0, max_val=100, default=55, index=0),
+            ParamSpec(name="BASS", min_val=0, max_val=100, default=50, index=0),
             ParamSpec(name="MID", min_val=0, max_val=100, default=70, index=1),
             ParamSpec(name="TREBLE", min_val=0, max_val=100, default=62, index=2),
             ParamSpec(name="GAIN", min_val=0, max_val=100, default=60, index=3),
-            ParamSpec(name="VOL", min_val=0, max_val=100, default=65, index=4),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=4),
         ],
     ),
     "RECTI_ORG": EffectSpec(
@@ -70,11 +83,11 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         category="AMP",
         dsp_cost=42,
         params=[
-            ParamSpec(name="BASS", min_val=0, max_val=100, default=50, index=0),
+            ParamSpec(name="BASS", min_val=0, max_val=100, default=48, index=0),
             ParamSpec(name="MID", min_val=0, max_val=100, default=68, index=1),
             ParamSpec(name="TREBLE", min_val=0, max_val=100, default=65, index=2),
-            ParamSpec(name="GAIN", min_val=0, max_val=100, default=60, index=3),
-            ParamSpec(name="VOL", min_val=0, max_val=100, default=65, index=4),
+            ParamSpec(name="GAIN", min_val=0, max_val=100, default=65, index=3),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=4),
         ],
     ),
     "MS4X12": EffectSpec(
@@ -101,6 +114,19 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="RATE", min_val=1, max_val=50, default=25, index=1),
             ParamSpec(name="TONE", min_val=0, max_val=100, default=60, index=2),
             ParamSpec(name="MIX", min_val=0, max_val=100, default=35, index=3),
+        ],
+    ),
+    "ANALOG_DELAY": EffectSpec(
+        id="ANALOG_DELAY",
+        zoom_name="AnalogDly",
+        zoom_id=0x08000021,
+        category="DELAY_REVERB",
+        dsp_cost=16,
+        params=[
+            ParamSpec(name="TIME", min_val=1, max_val=3000, default=320, index=0),
+            ParamSpec(name="F_B", min_val=0, max_val=100, default=30, index=1),
+            ParamSpec(name="MIX", min_val=0, max_val=100, default=25, index=2),
+            ParamSpec(name="TAIL", min_val=0, max_val=1, default=1, index=3),  # 0=OFF, 1=ON
         ],
     ),
 }
