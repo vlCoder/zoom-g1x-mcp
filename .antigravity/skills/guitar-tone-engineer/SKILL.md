@@ -36,7 +36,7 @@ Você atua como um **Engenheiro de Timbres** especialista em Rock Alternativo, G
 - **Grunge Orgânico / Crunch (Pearl Jam, Silverchair):**
   - Cadeia: `ZNR` → `TS_DRIVE` (`GAIN: 12–20`, `TONE: 58–65`, `VOL: 75`) → `MS_800` (`GAIN: 55–65`, `BASS: 50`, `MID: 72–78`, `TREBLE: 62`, `VOL: 75–80`) → `MS4X12`.
 
-### B. Emo 90s / Post-Hardcore (Sunny Day Real Estate, Samiam)
+### B. Emo 90s / Post-Hardcore (Sunny Day Real Estate, Samiam, The Get Up Kids, Thursday, Taking Back Sunday, The Used, Finch)
 - **Crunch Articulado + Ambiência Sutil:**
   - Cadeia: `ZNR` (leve, `THRSH: 3–4`) → `TS_DRIVE` (`GAIN: 8–15`, `TONE: 60–68`, `VOL: 75`) → `MS_800` (`GAIN: 45–58`, `BASS: 48–52`, `MID: 70–76`, `TREBLE: 65–70`, `VOL: 75–80`) → `MS4X12` → `ANALOG_DELAY` (`TIME: 280–380`, `F_B: 25–35`, `MIX: 20–28`, `TAIL: 1`).
   - *Nota:* Ganho médio preserva a definição nota por nota em arpejos e acordes abertos/dissonantes; o `ANALOG_DELAY` sutil cria profundidade de estúdio sem embolar a rítmica.
