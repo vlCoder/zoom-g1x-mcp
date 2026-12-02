@@ -1,6 +1,3 @@
-# TODO(hardware-dump): Validar os índices reais (0..7) dos parâmetros EDTB e os valores padrão
-# de gain staging (VOL/Level 70-85, GAIN >= 45-50) via dump SysEx 0x29 do slot 17 ajustado
-# manualmente na Zoom G1X Four (ver TODO.md).
 from typing import Dict, List, Literal
 from pydantic import BaseModel
 
@@ -12,7 +9,7 @@ class ParamSpec(BaseModel):
     min_val: int
     max_val: int
     default: int
-    index: int  # Posição do parâmetro no slot SysEx da Zoom (0 a 7)
+    index: int  # Posição exata do parâmetro no bloco EDTB da Zoom G1X Four (0 a 7)
 
 
 class EffectSpec(BaseModel):
@@ -20,13 +17,13 @@ class EffectSpec(BaseModel):
 
     id: str  # Nome amigável (ex: "RECTI_ORG")
     zoom_name: str  # Nome exato no visor da Zoom (ex: "RECTI ORG")
-    zoom_id: int  # ID hexadecimal interno do firmware 2.00 da G1X Four
+    zoom_id: int  # ID hexadecimal real do firmware 2.00 da G1X Four
     category: Literal["DYNAMICS", "DRIVE", "AMP", "CABINET", "MODULATION", "DELAY_REVERB"]
     dsp_cost: int  # Custo aproximado de processamento (máx. total do patch = 100)
     params: List[ParamSpec]
 
 
-# Catálogo focado nos efeitos essenciais de Rock / Pop Punk / Clean
+# Catálogo calibrado via dump SysEx 0x29/0x46 direto da Zoom G1X Four (Firmware 2.00)
 EFFECTS_CATALOG: Dict[str, EffectSpec] = {
     "ZNR": EffectSpec(
         id="ZNR",
@@ -35,13 +32,12 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         category="DYNAMICS",
         dsp_cost=8,
         params=[
-            ParamSpec(name="THRSH", min_val=1, max_val=25, default=4, index=0),
-            ParamSpec(name="DETCT", min_val=0, max_val=1, default=0, index=1),  # 0=EFX IN, 1=GTR IN
-            ParamSpec(name="DEPTH", min_val=0, max_val=100, default=100, index=2),
+            ParamSpec(name="DETCT", min_val=0, max_val=1, default=0, index=0),  # 0=GTRIN, 1=EFXIN
+            ParamSpec(name="DEPTH", min_val=0, max_val=100, default=100, index=1),
+            ParamSpec(name="THRSH", min_val=0, max_val=100, default=30, index=2),
+            ParamSpec(name="DECAY", min_val=0, max_val=100, default=0, index=3),
         ],
     ),
-    # TODO(hardware-dump): Validar via dump SysEx 0x29 do slot 17 os índices exatos (0..7) dos knobs
-    # do TS_DRIVE (incluindo BOOST) e confirmar os defaults seguros de gain staging (VOL 70-85).
     "TS_DRIVE": EffectSpec(
         id="TS_DRIVE",
         zoom_name="TS Drive",
@@ -50,8 +46,9 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         dsp_cost=14,
         params=[
             ParamSpec(name="GAIN", min_val=0, max_val=100, default=10, index=0),
-            ParamSpec(name="TONE", min_val=0, max_val=100, default=60, index=1),
-            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=2),
+            ParamSpec(name="BOOST", min_val=0, max_val=1, default=0, index=1),  # 0=OFF, 1=ON
+            ParamSpec(name="TONE", min_val=0, max_val=100, default=65, index=2),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=3),
         ],
     ),
     "NYC_MUFF": EffectSpec(
@@ -61,10 +58,10 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         category="DRIVE",
         dsp_cost=14,
         params=[
-            ParamSpec(name="SUSTAIN", min_val=0, max_val=100, default=70, index=0),
+            ParamSpec(name="SUSTAIN", min_val=0, max_val=100, default=75, index=0),
             ParamSpec(name="TONE", min_val=0, max_val=100, default=55, index=1),
-            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=2),
-            ParamSpec(name="BAL", min_val=0, max_val=100, default=100, index=3),
+            ParamSpec(name="BAL", min_val=0, max_val=100, default=100, index=2),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=3),
         ],
     ),
     "MS_800": EffectSpec(
@@ -74,15 +71,15 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         category="AMP",
         dsp_cost=38,
         params=[
-            ParamSpec(name="BASS", min_val=0, max_val=100, default=50, index=0),
-            ParamSpec(name="MID", min_val=0, max_val=100, default=70, index=1),
-            ParamSpec(name="TREBLE", min_val=0, max_val=100, default=62, index=2),
-            ParamSpec(name="GAIN", min_val=0, max_val=100, default=60, index=3),
-            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=4),
+            ParamSpec(name="INPUT", min_val=0, max_val=1, default=1, index=0),  # 0=LO, 1=HI
+            ParamSpec(name="BASS", min_val=0, max_val=100, default=50, index=1),
+            ParamSpec(name="MID", min_val=0, max_val=100, default=70, index=2),
+            ParamSpec(name="TREBLE", min_val=0, max_val=100, default=62, index=3),
+            ParamSpec(name="PRES", min_val=0, max_val=100, default=55, index=4),
+            ParamSpec(name="GAIN", min_val=0, max_val=100, default=60, index=5),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=6),
         ],
     ),
-    # TODO(hardware-dump): Validar via dump SysEx 0x29 do slot 17 os índices exatos (0..7) dos knobs
-    # do RECTI_ORG (incluindo PRES) e confirmar os defaults seguros de gain staging (VOL 70-85, GAIN >= 65).
     "RECTI_ORG": EffectSpec(
         id="RECTI_ORG",
         zoom_name="RECTI ORG",
@@ -90,11 +87,13 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         category="AMP",
         dsp_cost=42,
         params=[
-            ParamSpec(name="BASS", min_val=0, max_val=100, default=48, index=0),
-            ParamSpec(name="MID", min_val=0, max_val=100, default=68, index=1),
-            ParamSpec(name="TREBLE", min_val=0, max_val=100, default=65, index=2),
-            ParamSpec(name="GAIN", min_val=0, max_val=100, default=65, index=3),
-            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=4),
+            ParamSpec(name="MODE", min_val=0, max_val=1, default=1, index=0),  # 0=VNTG, 1=MDRN
+            ParamSpec(name="BASS", min_val=0, max_val=100, default=46, index=1),
+            ParamSpec(name="MID", min_val=0, max_val=100, default=70, index=2),
+            ParamSpec(name="TREBLE", min_val=0, max_val=100, default=68, index=3),
+            ParamSpec(name="PRES", min_val=0, max_val=100, default=55, index=4),
+            ParamSpec(name="GAIN", min_val=0, max_val=100, default=65, index=5),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=75, index=6),
         ],
     ),
     "MS4X12": EffectSpec(
@@ -107,7 +106,7 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="MIC", min_val=0, max_val=1, default=1, index=0),  # 0=OFF, 1=ON
             ParamSpec(name="D57_D421", min_val=0, max_val=100, default=50, index=1),
             ParamSpec(name="HI", min_val=0, max_val=100, default=55, index=2),
-            ParamSpec(name="LO", min_val=0, max_val=100, default=55, index=3),
+            ParamSpec(name="LO", min_val=0, max_val=100, default=52, index=3),
         ],
     ),
     "CHORUS": EffectSpec(
@@ -119,7 +118,7 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
         params=[
             ParamSpec(name="DEPTH", min_val=0, max_val=100, default=35, index=0),
             ParamSpec(name="RATE", min_val=1, max_val=50, default=25, index=1),
-            ParamSpec(name="TONE", min_val=0, max_val=100, default=60, index=2),
+            ParamSpec(name="TONE", min_val=0, max_val=10, default=5, index=2),
             ParamSpec(name="MIX", min_val=0, max_val=100, default=35, index=3),
         ],
     ),

@@ -38,6 +38,23 @@ class EffectSlotInput(BaseModel):
                 f"Válidos: {list(param_specs.keys())}"
             )
 
+        # Trava de Gain Staging Seguro (evita patches mudos em drives e amps ativos)
+        if self.enabled and spec.category in ("DRIVE", "AMP") and "VOL" in resolved_params:
+            vol = resolved_params["VOL"]
+            if not (70 <= vol <= 85):
+                raise ValueError(
+                    f"Gain staging inválido para {self.effect_id}: 'VOL' deve estar entre 70 e 85 "
+                    f"(unity gain seguro; recebido: {vol})."
+                )
+
+        if self.enabled and spec.category == "AMP" and "GAIN" in resolved_params:
+            gain = resolved_params["GAIN"]
+            if gain < 45:
+                raise ValueError(
+                    f"Gain staging inválido para {self.effect_id}: 'GAIN' em amps de rock/metal "
+                    f"deve ser >= 45 (recebido: {gain})."
+                )
+
         self.params = resolved_params
         return self
 

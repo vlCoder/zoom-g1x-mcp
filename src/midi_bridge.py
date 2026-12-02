@@ -247,14 +247,21 @@ class ZoomMidiBridge:
             )
 
             with self._editor_session() as port:
-                # 1. Grava o patch PTCF diretamente na memória Flash do slot (SysEx 0x45)
+                # 1. Muda brevemente para um slot vizinho antes do 0x45 para evitar que o
+                #    Auto-Save/RAM do slot ativo ignore ou sobrescreva a gravação em Flash.
+                temp_loc = (loc + 1) % ZT2_BANK_SIZE
+                port.send(mido.Message("control_change", control=32, value=bank))
+                port.send(mido.Message("program_change", program=temp_loc))
+                time.sleep(0.12)
+
+                # 2. Grava o patch PTCF diretamente na memória Flash do slot (SysEx 0x45)
                 port.send(mido.Message("sysex", data=flash_upload_packet))
                 time.sleep(0.25)
 
-                # 2. Seleciona o slot recém-gravado para carregar e exibir no visor LCD
+                # 3. Seleciona o slot recém-gravado para recarregar da Flash e exibir no LCD
                 port.send(mido.Message("control_change", control=32, value=bank))
                 port.send(mido.Message("program_change", program=loc))
-                time.sleep(0.1)
+                time.sleep(0.12)
 
             sent_live = True
 

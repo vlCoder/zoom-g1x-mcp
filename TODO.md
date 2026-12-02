@@ -6,8 +6,8 @@ Checklist das próximas entregas e calibrações planejadas para a evolução do
 
 ## Hardware & Protocolo (Próxima Sessão com a G1X Four)
 
-- [ ] **Calibração de Índices EDTB & Gain Staging (`src/catalog.py`)**: Fazer dump SysEx `0x29` do slot `17` ajustado manualmente na pedaleira para mapear os índices exatos (`0..7`) de todos os parâmetros de `RECTI_ORG` (incluindo `PRES`), `TS_DRIVE` (incluindo `BOOST`), `MS_800`, `ZNR`, `MS4X12`, `CHORUS`, `NYC_MUFF` e `ANALOG_DELAY`.
-- [ ] **Padronização de Volume/Ganho**: Definir `default_value` seguros de *unity gain* (`VOL`/`Level` entre `70` e `85`, e `GAIN >= 45–50` em amps de rock/metal) após validar os índices reais na placa, evitando qualquer risco de patches mudos.
+- [x] **Calibração de Índices EDTB & Gain Staging (`src/catalog.py`)**: Fazer dump SysEx `0x29` do slot `17` ajustado manualmente na pedaleira para mapear os índices exatos (`0..7`) de todos os parâmetros de `RECTI_ORG` (incluindo `PRES`), `TS_DRIVE` (incluindo `BOOST`), `MS_800`, `ZNR`, `MS4X12`, `CHORUS`, `NYC_MUFF` e `ANALOG_DELAY`.
+- [x] **Padronização de Volume/Ganho**: Definir `default_value` seguros de *unity gain* (`VOL`/`Level` entre `70` e `85`, e `GAIN >= 45–50` em amps de rock/metal) após validar os índices reais na placa, evitando qualquer risco de patches mudos.
 
 ---
 
