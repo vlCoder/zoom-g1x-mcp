@@ -1,16 +1,25 @@
+import { useEffect } from 'react'
+import { AiMcpAssistant } from './components/assistant/AiMcpAssistant'
+import { TelemetryFooter } from './components/footer/TelemetryFooter'
+import { StudioHeader } from './components/header/StudioHeader'
+import { SignalChain } from './components/pedalboard/SignalChain'
+import { usePedalboardStore } from './store/usePedalboardStore'
+
 export default function App() {
+  const initialize = usePedalboardStore((s) => s.initialize)
+
+  useEffect(() => {
+    void initialize()
+  }, [initialize])
+
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
-      <section className="wood-panel p-4 max-w-xl w-full">
-        <div className="pixel-bevel bg-[#1C1D24] p-6 space-y-4">
-          <div className="lcd-screen p-4">
-            <p className="font-pixel text-xs uppercase">ZOOM MCP G1X FOUR // 16-BIT STUDIO</p>
-            <p className="font-telemetry text-xs mt-2 opacity-80">
-              Domain layer initialized. Ready for Stage 3 (services &amp; store).
-            </p>
-          </div>
-        </div>
-      </section>
-    </main>
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#121316] text-[#E4E4E7]">
+      <StudioHeader />
+      <main className="flex-1 min-h-0 flex overflow-hidden">
+        <SignalChain />
+        <AiMcpAssistant />
+      </main>
+      <TelemetryFooter />
+    </div>
   )
 }
