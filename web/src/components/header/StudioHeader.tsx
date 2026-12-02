@@ -1,0 +1,251 @@
+import { useEffect, useState } from 'react'
+import { ChevronLeft, ChevronRight, Cpu, HardDrive, Radio, Wifi, WifiOff } from 'lucide-react'
+import { calculateDspLoad } from '../../domain/rules/dspCalculator'
+import { usePedalboardStore } from '../../store/usePedalboardStore'
+
+const DSP_SEGMENTS = 10
+
+function CornerScrew() {
+  return (
+    <span
+      aria-hidden="true"
+      className="w-2.5 h-2.5 rounded-full bg-[#71717A] border border-[#18181B] shadow-[inset_1px_1px_0_#D4D4D8] inline-flex items-center justify-center"
+    >
+      <span className="w-1.5 h-[1px] bg-[#27272A] rotate-45 block" />
+    </span>
+  )
+}
+
+export function StudioHeader() {
+  const currentPatch = usePedalboardStore((s) => s.currentPatch)
+  const presets = usePedalboardStore((s) => s.presets)
+  const midiConnected = usePedalboardStore((s) => s.midiConnected)
+  const wsConnected = usePedalboardStore((s) => s.wsConnected)
+  const isMockMode = usePedalboardStore((s) => s.isMockMode)
+
+  const selectSlot = usePedalboardStore((s) => s.selectSlot)
+  const updatePatchName = usePedalboardStore((s) => s.updatePatchName)
+  const saveCurrentPatchToFlash = usePedalboardStore((s) => s.saveCurrentPatchToFlash)
+  const toggleGatewayMode = usePedalboardStore((s) => s.toggleGatewayMode)
+
+  const [isEditingName, setIsEditingName] = useState(false)
+  const [draftName, setDraftName] = useState('')
+  const [isSaving, setIsSaving] = useState(false)
+
+  useEffect(() => {
+    if (currentPatch && !isEditingName) {
+      setDraftName(currentPatch.name.trimEnd())
+    }
+  }, [currentPatch, isEditingName])
+
+  const dspReport = calculateDspLoad(currentPatch?.effects ?? [])
+  const filledSegments = Math.min(
+    DSP_SEGMENTS,
+    Math.ceil((dspReport.totalPercentage / 100) * DSP_SEGMENTS),
+  )
+
+  const segmentColorClass =
+    dspReport.status === 'OVERLOAD'
+      ? 'bg-[#EF4444]'
+      : dspReport.status === 'WARNING'
+        ? 'bg-[#F59E0B]'
+        : 'bg-[#4ADE80]'
+
+  const commitNameEdit = () => {
+    if (isEditingName) {
+      updatePatchName(draftName)
+      setIsEditingName(false)
+    }
+  }
+
+  const handleSave = async () => {
+    if (!currentPatch || isSaving) {
+      return
+    }
+    setIsSaving(true)
+    try {
+      await saveCurrentPatchToFlash()
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  return (
+    <header className="wood-panel relative px-4 py-2.5 shrink-0 select-none">
+      {/* Parafusos pixelados nos 4 cantos */}
+      <div className="absolute top-1.5 left-1.5"><CornerScrew /></div>
+      <div className="absolute top-1.5 right-1.5"><CornerScrew /></div>
+      <div className="absolute bottom-1.5 left-1.5"><CornerScrew /></div>
+      <div className="absolute bottom-1.5 right-1.5"><CornerScrew /></div>
+
+      <div className="pixel-bevel bg-[#1C1D24] px-3 py-2 flex items-center justify-between gap-3">
+        {/* Esquerda: Logo + MIDI Status + Toggle MOCK/LIVE */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex flex-col">
+            <h1 className="font-pixel text-[11px] sm:text-xs text-[#F8FAFC] tracking-wider leading-tight">
+              zoom-g1x-mcp
+            </h1>
+            <div className="flex items-center gap-1.5 mt-1 font-telemetry text-[11px]">
+              <span
+                className={`w-2 h-2 rounded-full border border-black ${
+                  midiConnected
+                    ? 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]'
+                    : 'bg-[#EF4444] shadow-[0_0_6px_#EF4444]'
+                }`}
+              />
+              <span className={midiConnected ? 'text-[#86EFAC]' : 'text-[#FCA5A5]'}>
+                {midiConnected ? 'CONNECTED • ZOOM G Series' : 'MIDI OFFLINE'}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void toggleGatewayMode()}
+            title="Alternar entre Simulador Offline (MOCK) e Hardware USB (LIVE)"
+            className={`pixel-bevel px-2 py-1 font-pixel text-[9px] cursor-pointer transition-colors flex items-center gap-1 ${
+              isMockMode
+                ? 'bg-[#312E81] text-[#C7D2FE] hover:bg-[#3730A3]'
+                : 'bg-[#14532D] text-[#86EFAC] hover:bg-[#166534]'
+            }`}
+          >
+            <Radio className="w-3 h-3" />
+            {isMockMode ? 'MOCK' : 'LIVE'}
+          </button>
+        </div>
+
+        {/* Centro-Esquerda: Preset Quick-Selector */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Slot anterior"
+            onClick={() =>
+              currentPatch && void selectSlot(currentPatch.slotNumber - 1)
+            }
+            className="pixel-bevel bg-[#27272A] hover:bg-[#3F3F46] active:translate-y-[1px] p-1.5 text-[#E4E4E7] cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <select
+            aria-label="Preset Quick-Selector"
+            value={currentPatch?.slotNumber ?? 17}
+            onChange={(e) => void selectSlot(Number(e.target.value))}
+            className="pixel-bevel-inset bg-[#111217] text-[#E4E4E7] font-telemetry text-xs px-2.5 py-1.5 min-w-[152px] outline-none focus:border-[#4ADE80]"
+          >
+            {presets.map((preset) => (
+              <option key={preset.slotNumber} value={preset.slotNumber}>
+                {preset.slotNumber} — {preset.name.trim() || 'EMPTY'}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            aria-label="Próximo slot"
+            onClick={() =>
+              currentPatch && void selectSlot(currentPatch.slotNumber + 1)
+            }
+            className="pixel-bevel bg-[#27272A] hover:bg-[#3F3F46] active:translate-y-[1px] p-1.5 text-[#E4E4E7] cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Centro (Destaque): Visor LCD Verde Fosforescente */}
+        <div className="lcd-screen pixel-bevel-inset px-4 py-1.5 min-w-[280px] lg:min-w-[330px] flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-pixel text-[10px] text-[#86EFAC]">
+              SLOT {currentPatch?.slotNumber ?? '--'}
+            </span>
+
+            {isEditingName ? (
+              <input
+                type="text"
+                maxLength={10}
+                autoFocus
+                aria-label="Nome do patch"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value.toUpperCase())}
+                onBlur={commitNameEdit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitNameEdit()
+                  } else if (e.key === 'Escape') {
+                    setIsEditingName(false)
+                    setDraftName(currentPatch?.name.trimEnd() ?? '')
+                  }
+                }}
+                className="bg-[#0B160D] border border-[#6DFF7A] text-[#6DFF7A] font-pixel text-xs px-1.5 py-0.5 w-[140px] uppercase outline-none"
+              />
+            ) : (
+              <button
+                type="button"
+                title="Clique para renomear o patch (máx. 10 caracteres)"
+                onClick={() => {
+                  setDraftName(currentPatch?.name.trimEnd() ?? '')
+                  setIsEditingName(true)
+                }}
+                className="font-pixel text-xs text-[#6DFF7A] hover:underline cursor-pointer tracking-widest text-right"
+              >
+                {currentPatch ? currentPatch.name : 'LOADING...'}
+              </button>
+            )}
+          </div>
+
+          {/* Barra segmentada de DSP (10 blocos) */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="font-telemetry text-[10px] flex items-center gap-1 text-[#86EFAC]">
+              <Cpu className="w-3 h-3" />
+              DSP: {dspReport.totalPercentage}%
+            </span>
+            <div
+              className="flex items-center gap-0.5"
+              aria-label={`DSP ${dspReport.totalPercentage}% (${dspReport.status})`}
+            >
+              {Array.from({ length: DSP_SEGMENTS }).map((_, idx) => {
+                const active = idx < filledSegments
+                return (
+                  <span
+                    key={idx}
+                    className={`w-3 h-2 border border-[#0A120B] ${
+                      active ? segmentColorClass : 'bg-[#0C170E]'
+                    }`}
+                  />
+                )
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Direita: SAVE TO FLASH + Badge WebSocket */}
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            disabled={!currentPatch || isSaving}
+            onClick={() => void handleSave()}
+            className={`pixel-bevel px-3 py-2 font-pixel text-[9px] flex items-center gap-1.5 cursor-pointer active:translate-y-[1px] disabled:opacity-50 ${
+              currentPatch?.isDirty
+                ? 'bg-[#D97706] text-[#111217] animate-pulse hover:bg-[#F59E0B]'
+                : 'bg-[#27272A] text-[#E4E4E7] hover:bg-[#3F3F46]'
+            }`}
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+            {isSaving ? 'SAVING...' : 'SAVE TO FLASH'}
+          </button>
+
+          <div
+            className={`pixel-bevel-inset px-2 py-1.5 font-telemetry text-[10px] flex items-center gap-1.5 ${
+              wsConnected ? 'bg-[#0F1F14] text-[#86EFAC]' : 'bg-[#241215] text-[#FCA5A5]'
+            }`}
+          >
+            {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+            <span className="hidden xl:inline">
+              {wsConnected ? 'WebSocket connected' : 'WebSocket offline'}
+            </span>
+          </div>
+        </div>
+      </div>
+    </header>
+  )
+}
