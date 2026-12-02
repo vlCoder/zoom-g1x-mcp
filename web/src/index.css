@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --studio-bg: #121216;
+    --studio-rack: #1C1D24;
+    --wood-base: #5C3317;
+    --wood-grain-dark: #3B1F0D;
+    --wood-grain-light: #7A4420;
+    --lcd-bg: #152417;
+    --lcd-fg: #6DFF7A;
+    --lcd-glow: #38D94B;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--studio-bg);
+    font-family: "JetBrains Mono", monospace;
+    image-rendering: pixelated;
+  }
+}
+
+.font-pixel {
+  font-family: "Press Start 2P", monospace;
+  letter-spacing: 0.04em;
+}
+
+.font-telemetry {
+  font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Moldura lateral de madeira retrô estilo rack 16-bit */
+.wood-panel {
+  background-color: var(--wood-base);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--wood-base) 0px,
+    var(--wood-base) 6px,
+    var(--wood-grain-dark) 6px,
+    var(--wood-grain-dark) 8px,
+    var(--wood-grain-light) 8px,
+    var(--wood-grain-light) 11px,
+    var(--wood-base) 11px,
+    var(--wood-base) 18px
+  );
+  border: 2px solid #241106;
+  box-shadow:
+    inset 2px 2px 0 0 #8F542A,
+    inset -2px -2px 0 0 #2B1508;
+}
+
+/* Chanfro duro 16-bit elevado (sem blur) */
+.pixel-bevel {
+  border: 2px solid #0B0C10;
+  box-shadow:
+    inset 2px 2px 0 0 rgba(255, 255, 255, 0.24),
+    inset -2px -2px 0 0 rgba(0, 0, 0, 0.55),
+    3px 3px 0 0 #090A0D;
+}
+
+/* Chanfro duro 16-bit rebaixado (sem blur) */
+.pixel-bevel-inset {
+  border: 2px solid #0B0C10;
+  box-shadow:
+    inset 2px 2px 0 0 rgba(0, 0, 0, 0.65),
+    inset -2px -2px 0 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Visor LCD verde fosforescente estilo Zoom G1X Four */
+.lcd-screen {
+  background-color: var(--lcd-bg);
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.18) 0px,
+    rgba(0, 0, 0, 0.18) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+  color: var(--lcd-fg);
+  border: 3px solid #0A120B;
+  box-shadow:
+    inset 3px 3px 0 0 #0B140C,
+    inset -2px -2px 0 0 #233E26;
+  text-shadow: 0 0 6px rgba(109, 255, 122, 0.45);
+}
