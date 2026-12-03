@@ -26,7 +26,7 @@ export function PedalChassis({ effect }: PedalChassisProps) {
     <article
       data-testid={`pedal-${effect.effectId}`}
       aria-label={`${effect.name} (${effect.effectId})`}
-      className={`pixel-bevel relative w-[184px] xl:w-[196px] h-[356px] shrink-0 flex flex-col justify-between transition-all select-none ${
+      className={`pixel-bevel relative w-[164px] 2xl:w-[184px] h-[356px] shrink-0 flex flex-col justify-between transition-all select-none ${
         effect.bypassed ? 'opacity-75 brightness-85' : ''
       }`}
       style={{

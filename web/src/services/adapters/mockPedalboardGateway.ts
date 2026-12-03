@@ -77,20 +77,6 @@ function createOceanAveEffects(): EffectSlot[] {
         { id: '3', name: 'LO', value: 50, min: 0, max: 100, defaultValue: 52 },
       ],
     },
-    {
-      slotIndex: 4,
-      effectId: 'CHORUS',
-      name: 'Chorus',
-      category: 'MODULATION',
-      bypassed: true,
-      dspCost: 12,
-      parameters: [
-        { id: '0', name: 'DEPTH', value: 35, min: 0, max: 100, defaultValue: 35 },
-        { id: '1', name: 'RATE', value: 25, min: 1, max: 50, defaultValue: 25 },
-        { id: '2', name: 'TONE', value: 5, min: 0, max: 10, defaultValue: 5 },
-        { id: '3', name: 'MIX', value: 35, min: 0, max: 100, defaultValue: 35 },
-      ],
-    },
   ]
 }
 

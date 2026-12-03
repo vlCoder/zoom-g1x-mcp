@@ -57,6 +57,7 @@ export interface PedalboardState {
 
 let activeGateway: IPedalboardGateway | null = null
 let logSequence = 0
+let hasLoggedConnectionError = false
 const highlightTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 function createLogEntry(source: AiLogSource, text: string): AiLogEntry {
@@ -129,10 +130,27 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
   const handleIncomingEvent = (event: WsIncomingEvent) => {
     switch (event.type) {
       case 'MIDI_STATUS': {
+        const nextWs = event.payload.wsConnected ?? get().wsConnected
+        const nextMidi = event.payload.midiConnected
+        const recovered = nextWs && hasLoggedConnectionError
+        if (recovered) {
+          hasLoggedConnectionError = false
+        }
         set((state) => ({
-          midiConnected: event.payload.midiConnected,
-          wsConnected: event.payload.wsConnected ?? state.wsConnected,
+          midiConnected: nextMidi,
+          wsConnected: nextWs,
           lastTelemetryMsg: event.payload.message ?? state.lastTelemetryMsg,
+          aiLogs: recovered
+            ? [
+                ...state.aiLogs,
+                createLogEntry(
+                  'SYSTEM',
+                  nextMidi
+                    ? 'Conexão restaurada: Backend FastAPI + Zoom G1X Four online.'
+                    : 'Conexão restaurada com o backend FastAPI (porta 8000).',
+                ),
+              ]
+            : state.aiLogs,
         }))
         break
       }
@@ -515,8 +533,18 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : 'Falha ao conectar no gateway.'
+        const shouldLog = !hasLoggedConnectionError
+        hasLoggedConnectionError = true
         set((state) => ({
-          aiLogs: [...state.aiLogs, createLogEntry('SYSTEM', message)],
+          aiLogs: shouldLog
+            ? [
+                ...state.aiLogs,
+                createLogEntry(
+                  'SYSTEM',
+                  `Backend FastAPI indisponível na porta 8000 (${message}).`,
+                ),
+              ]
+            : state.aiLogs,
           lastTelemetryMsg: `ERR // ${message}`,
         }))
       }
@@ -534,5 +562,6 @@ export function resetPedalboardStore(useMock = true, clearStorage = true): void 
     clearOfflinePatches()
   }
   logSequence = 0
+  hasLoggedConnectionError = false
   usePedalboardStore.setState(createInitialState(useMock))
 }

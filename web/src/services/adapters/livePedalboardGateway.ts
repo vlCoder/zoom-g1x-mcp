@@ -174,7 +174,7 @@ export class LivePedalboardGateway implements IPedalboardGateway {
       this.listener?.({
         type: 'MIDI_STATUS',
         payload: {
-          midiConnected: true,
+          midiConnected: false,
           wsConnected: true,
           message: 'WS CONNECTED',
         },

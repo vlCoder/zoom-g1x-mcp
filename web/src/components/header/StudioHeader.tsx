@@ -5,16 +5,38 @@ import {
   Cpu,
   HardDrive,
   HelpCircle,
-  Radio,
+  MonitorSmartphone,
   UploadCloud,
-  Wifi,
-  WifiOff,
+  Usb,
 } from 'lucide-react'
+import {
+  resolveConnectionHealth,
+  type ConnectionHealthLevel,
+} from '../../domain/rules/connectionHealth'
 import { calculateDspLoad } from '../../domain/rules/dspCalculator'
 import { usePedalboardStore } from '../../store/usePedalboardStore'
 import { StudioHelpModal } from '../onboarding/StudioHelpModal'
 
 const DSP_SEGMENTS = 10
+
+const HEALTH_STYLES: Record<ConnectionHealthLevel, { badge: string; led: string }> = {
+  SIMULATOR: {
+    badge: 'bg-[#1E293B] text-[#93C5FD]',
+    led: 'bg-[#60A5FA] shadow-[0_0_6px_#60A5FA]',
+  },
+  SERVER_OFFLINE: {
+    badge: 'bg-[#2A0F12] text-[#FCA5A5]',
+    led: 'bg-[#EF4444] shadow-[0_0_6px_#EF4444]',
+  },
+  PEDAL_UNPLUGGED: {
+    badge: 'bg-[#2A1C05] text-[#FCD34D]',
+    led: 'bg-[#F59E0B] shadow-[0_0_6px_#F59E0B]',
+  },
+  LIVE_OK: {
+    badge: 'bg-[#0F1F14] text-[#86EFAC]',
+    led: 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]',
+  },
+}
 
 function CornerScrew() {
   return (
@@ -52,6 +74,8 @@ export function StudioHeader() {
   const pendingSet = new Set(pendingSyncSlots)
   const canPushToPedal =
     !isMockMode && midiConnected && pendingSyncSlots.length > 0
+  const health = resolveConnectionHealth({ isMockMode, wsConnected, midiConnected })
+  const healthStyle = HEALTH_STYLES[health.level]
 
   useEffect(() => {
     if (currentPatch && !isEditingName) {
@@ -100,39 +124,58 @@ export function StudioHeader() {
       <div className="absolute bottom-1.5 right-1.5"><CornerScrew /></div>
 
       <div className="pixel-bevel bg-[#1C1D24] px-3 py-2 flex items-center justify-between gap-3">
-        {/* Esquerda: Logo + MIDI Status + Toggle MOCK/LIVE */}
+        {/* Esquerda: Logo + Badge de saúde real + Seletor de modo OFFLINE SIM / USB LIVE */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-1">
             <h1 className="font-pixel text-[11px] sm:text-xs text-[#F8FAFC] tracking-wider leading-tight">
               zoom-g1x-mcp
             </h1>
-            <div className="flex items-center gap-1.5 mt-1 font-telemetry text-[11px]">
-              <span
-                className={`w-2 h-2 rounded-full border border-black ${
-                  midiConnected
-                    ? 'bg-[#4ADE80] shadow-[0_0_6px_#4ADE80]'
-                    : 'bg-[#EF4444] shadow-[0_0_6px_#EF4444]'
-                }`}
-              />
-              <span className={midiConnected ? 'text-[#86EFAC]' : 'text-[#FCA5A5]'}>
-                {midiConnected ? 'CONNECTED • ZOOM G Series' : 'MIDI OFFLINE'}
-              </span>
-            </div>
+            <span
+              data-testid="connection-health-badge"
+              data-level={health.level}
+              className={`pixel-bevel-inset inline-flex items-center gap-1.5 px-1.5 py-0.5 font-telemetry text-[10px] whitespace-nowrap ${healthStyle.badge}`}
+            >
+              <span className={`w-2 h-2 rounded-full border border-black ${healthStyle.led}`} />
+              {health.label}
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void toggleGatewayMode()}
-            title="Alternar entre Simulador Offline (MOCK) e Hardware USB (LIVE)"
-            className={`pixel-bevel px-2 py-1 font-pixel text-[9px] cursor-pointer transition-colors flex items-center gap-1 ${
-              isMockMode
-                ? 'bg-[#312E81] text-[#C7D2FE] hover:bg-[#3730A3]'
-                : 'bg-[#14532D] text-[#86EFAC] hover:bg-[#166534]'
-            }`}
+          <div
+            role="radiogroup"
+            aria-label="Modo de operação"
+            className="pixel-bevel-inset flex bg-[#111217] p-0.5"
           >
-            <Radio className="w-3 h-3" />
-            {isMockMode ? 'MOCK' : 'LIVE'}
-          </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isMockMode}
+              onClick={() => !isMockMode && void toggleGatewayMode()}
+              title="Simulador offline no navegador (sem pedaleira)"
+              className={`px-2 py-1 font-pixel text-[8px] whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+                isMockMode
+                  ? 'pixel-bevel bg-[#334155] text-[#E2E8F0]'
+                  : 'text-[#71717A] hover:text-[#CBD5E1]'
+              }`}
+            >
+              <MonitorSmartphone className="w-3 h-3" />
+              OFFLINE SIM
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!isMockMode}
+              onClick={() => isMockMode && void toggleGatewayMode()}
+              title="Hardware real via backend FastAPI (porta 8000) + USB-MIDI"
+              className={`px-2 py-1 font-pixel text-[8px] whitespace-nowrap cursor-pointer flex items-center gap-1 ${
+                !isMockMode
+                  ? 'pixel-bevel bg-[#3F3F46] text-[#F4F4F5]'
+                  : 'text-[#71717A] hover:text-[#CBD5E1]'
+              }`}
+            >
+              <Usb className="w-3 h-3" />
+              USB LIVE
+            </button>
+          </div>
         </div>
 
         {/* Centro-Esquerda: Preset Quick-Selector */}
@@ -282,17 +325,6 @@ export function StudioHeader() {
             <HardDrive className="w-3.5 h-3.5" />
             {isSaving ? 'SAVING...' : 'SAVE TO FLASH'}
           </button>
-
-          <div
-            className={`pixel-bevel-inset px-2 py-1.5 font-telemetry text-[10px] flex items-center gap-1.5 ${
-              wsConnected ? 'bg-[#0F1F14] text-[#86EFAC]' : 'bg-[#241215] text-[#FCA5A5]'
-            }`}
-          >
-            {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            <span className="hidden 2xl:inline">
-              {wsConnected ? 'WebSocket connected' : 'WebSocket offline'}
-            </span>
-          </div>
 
           <button
             type="button"

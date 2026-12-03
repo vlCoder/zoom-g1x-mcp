@@ -16,7 +16,7 @@ describe('StudioApp integration', () => {
     vi.useRealTimers()
   })
 
-  it('renders the 5 initial pedals (ZNR, TS_DRIVE, RECTI_ORG, MS4X12, CHORUS) without + ADD FX button', async () => {
+  it('renders the 4 real slot 17 pedals (ZNR, TS_DRIVE, RECTI_ORG, MS4X12) with + ADD FX and SIMULATOR MODE badge', async () => {
     render(<App />)
 
     await act(async () => {
@@ -27,12 +27,43 @@ describe('StudioApp integration', () => {
     expect(screen.getByTestId('pedal-TS_DRIVE')).toBeTruthy()
     expect(screen.getByTestId('pedal-RECTI_ORG')).toBeTruthy()
     expect(screen.getByTestId('pedal-MS4X12')).toBeTruthy()
-    expect(screen.getByTestId('pedal-CHORUS')).toBeTruthy()
+    expect(screen.queryByTestId('pedal-CHORUS')).toBeNull()
+    expect(screen.getByText('+ ADD FX')).toBeTruthy()
 
-    expect(screen.queryByText('+ ADD FX')).toBeNull()
+    const healthBadge = screen.getByTestId('connection-health-badge')
+    expect(healthBadge.textContent).toContain('SIMULATOR MODE')
+    expect(healthBadge.getAttribute('data-level')).toBe('SIMULATOR')
   })
 
-  it('submits Smashing Pumpkins Siamese Dream prompt in AiMcpAssistant and renders NYC_MUFF pedal on screen', async () => {
+  it('displays accurate connection health states in USB LIVE mode (never green when server is offline)', async () => {
+    render(<App />)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const healthBadge = screen.getByTestId('connection-health-badge')
+
+    act(() => {
+      usePedalboardStore.setState({ isMockMode: false, wsConnected: false, midiConnected: false })
+    })
+    expect(healthBadge.textContent).toContain('SERVER OFFLINE (Port 8000)')
+    expect(healthBadge.getAttribute('data-level')).toBe('SERVER_OFFLINE')
+
+    act(() => {
+      usePedalboardStore.setState({ isMockMode: false, wsConnected: true, midiConnected: false })
+    })
+    expect(healthBadge.textContent).toContain('API OK • PEDAL UNPLUGGED')
+    expect(healthBadge.getAttribute('data-level')).toBe('PEDAL_UNPLUGGED')
+
+    act(() => {
+      usePedalboardStore.setState({ isMockMode: false, wsConnected: true, midiConnected: true })
+    })
+    expect(healthBadge.textContent).toContain('USB LIVE • ZOOM G1X')
+    expect(healthBadge.getAttribute('data-level')).toBe('LIVE_OK')
+  })
+
+  it('submits Smashing Pumpkins Siamese Dream prompt in AiMcpAssistant, renders NYC_MUFF, and hides + ADD FX at 5 slots', async () => {
     render(<App />)
 
     await act(async () => {
@@ -56,6 +87,7 @@ describe('StudioApp integration', () => {
     expect(screen.getByTestId('pedal-NYC_MUFF')).toBeTruthy()
     expect(screen.getByTestId('pedal-MS_800')).toBeTruthy()
     expect(screen.getByText('SIAMESE DR')).toBeTruthy()
+    expect(screen.queryByText('+ ADD FX')).toBeNull()
   })
 
   it('renders ToggleSwitch for binary parameters like BOOST on TS_DRIVE and toggles ON/OFF with single click', async () => {

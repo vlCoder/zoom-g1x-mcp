@@ -26,13 +26,12 @@ describe('usePedalboardStore (MockPedalboardGateway)', () => {
     expect(state.currentPatch).not.toBeNull()
     expect(state.currentPatch?.slotNumber).toBe(17)
     expect(state.currentPatch?.name).toBe('OCEAN AVE ')
-    expect(state.currentPatch?.effects).toHaveLength(5)
+    expect(state.currentPatch?.effects).toHaveLength(4)
     expect(state.currentPatch?.effects.map((e) => e.effectId)).toEqual([
       'ZNR',
       'TS_DRIVE',
       'RECTI_ORG',
       'MS4X12',
-      'CHORUS',
     ])
   })
 
