@@ -35,10 +35,10 @@ Checklist de entregas concluídas e próximas evoluções técnicas do projeto (
 
 ---
 
-## [ ] Integração End-to-End (Backend FastAPI + MCP + Web)
+## [x] Concluído — Integração End-to-End (Backend FastAPI + MCP + Web)
 
-- [ ] Expor os endpoints REST (`/api/presets`, `/api/patches/{slot}`, `/api/patches/{slot}/flash`) e o canal WebSocket (`/ws`) no servidor Python/FastAPI (`zoom-g1x-mcp`) compatíveis com o contrato `IPedalboardGateway`.
-- [ ] Testar o fluxo completo em modo `LIVE` com a Zoom G1X Four conectada via USB.
+- [x] Expor os endpoints REST (`/api/status`, `/api/catalog`, `/api/patches`, `/api/presets`, `/api/patches/{slot}`, `/api/live-param`, `/api/patches/flash`, `/api/patches/{slot}/flash`, `/api/ai/prompt`) e o canal WebSocket (`/ws`) no servidor Python/FastAPI (`src/api.py`) compatíveis com o contrato `IPedalboardGateway` (com CORS para `http://localhost:5173` e timeouts explícitos de 2–3s + `0x51` no `finally`).
+- [x] Testar o fluxo completo em modo `LIVE` com a Zoom G1X Four conectada via USB (`GET /api/status` lendo `0x29` do slot `17: OCEAN AVE`, `POST /api/live-param` enviando `0x31` e `WS /ws` validado via `TestClient`).
 
 ---
 

@@ -1,8 +1,11 @@
 from contextlib import contextmanager
 import os
+import re
 import struct
+import threading
 import time
 import zlib
+from typing import Any
 import mido
 from catalog import EFFECTS_CATALOG
 from validator import PatchConfig
@@ -15,6 +18,9 @@ SYSEX_EDITOR_OFF = ZOOM_SYSEX_HEADER + [0x51]
 # Tamanho fixo do buffer de patch e tamanho de banco no protocolo zoom-zt2 (G1/G1X Four)
 ZT2_PATCH_BUFFER_SIZE = 760
 ZT2_BANK_SIZE = 10
+# Timeouts explícitos para evitar travamento da interface USB-MIDI
+MIDI_LOCK_TIMEOUT_SEC = 2.5
+MIDI_READ_TIMEOUT_SEC = 2.0
 # Máscara de dispositivo alvo no cabeçalho PTCF (0x20 = Zoom G1X Four)
 G1X_FOUR_TARGET_MASK = 0x00000020
 # Bloco PPRM padrão de fábrica da G1X Four (volume 100, tempo 120, sem roteamento extra)
@@ -133,11 +139,115 @@ def build_zptc_binary(patch: PatchConfig) -> bytes:
     return b"PTCF" + struct.pack("<I", total_size) + bytes(ptcf_body)
 
 
+_CATALOG_BY_ZOOM_ID = {spec.zoom_id: spec for spec in EFFECTS_CATALOG.values()}
+
+
+def _unpack_edtb_entry(entry: bytes) -> tuple[bool, int, list[int]]:
+    """Desempacota uma entrada EDTB de 24 bytes (192 bits little-endian)."""
+    value = int.from_bytes(entry, byteorder="little")
+    enabled = bool(value & 1)
+    effect_id = (value >> 1) & 0x0FFFFFFF
+
+    params: list[int] = []
+    bit_pos = 30
+    for width in EDTB_PARAM_BIT_WIDTHS:
+        mask = (1 << width) - 1
+        params.append((value >> bit_pos) & mask)
+        bit_pos += width
+
+    return enabled, effect_id, params
+
+
+def parse_ptcf_binary(raw: bytes, slot_number: int) -> dict[str, Any]:
+    """
+    Converte um buffer binário PTCF (de SysEx 0x29, 0x46 ou arquivo .zptc) para o
+    formato JSON compatível com a entidade Patch do front-end 16-Bit Studio.
+    """
+    if len(raw) < 40 or raw[:4] != b"PTCF":
+        raise ValueError("Buffer PTCF inválido ou truncado.")
+
+    name = raw[26:36].decode("ascii", errors="replace").ljust(10)[:10]
+    edtb_pos = raw.find(b"EDTB")
+    effects: list[dict[str, Any]] = []
+
+    if edtb_pos != -1 and len(raw) >= edtb_pos + 8:
+        edtb_len = struct.unpack("<I", raw[edtb_pos + 4 : edtb_pos + 8])[0]
+        edtb_data = raw[edtb_pos + 8 : edtb_pos + 8 + edtb_len]
+        num_entries = min(5, len(edtb_data) // 24)
+
+        for idx in range(num_entries):
+            entry = edtb_data[idx * 24 : (idx + 1) * 24]
+            enabled, zoom_id, raw_params = _unpack_edtb_entry(entry)
+            # Ignora slots vazios (0x0) e placeholders internos de 1U amp (0x1)
+            if zoom_id in (0x00000000, 0x00000001):
+                continue
+
+            spec = _CATALOG_BY_ZOOM_ID.get(zoom_id)
+            slot_idx = len(effects)
+            if slot_idx >= 5:
+                break
+
+            if spec is not None:
+                parameters = [
+                    {
+                        "id": str(p.index),
+                        "name": p.name,
+                        "value": raw_params[p.index] if p.index < len(raw_params) else p.default,
+                        "min": p.min_val,
+                        "max": p.max_val,
+                        "defaultValue": p.default,
+                    }
+                    for p in spec.params
+                ]
+                effects.append(
+                    {
+                        "slotIndex": slot_idx,
+                        "effectId": spec.id,
+                        "name": spec.zoom_name,
+                        "category": spec.category,
+                        "bypassed": not enabled,
+                        "dspCost": spec.dsp_cost,
+                        "parameters": parameters,
+                    }
+                )
+            else:
+                effects.append(
+                    {
+                        "slotIndex": slot_idx,
+                        "effectId": f"FX_{zoom_id:08X}",
+                        "name": f"FX {zoom_id:08X}",
+                        "category": "DYNAMICS",
+                        "bypassed": not enabled,
+                        "dspCost": 10,
+                        "parameters": [
+                            {
+                                "id": str(i),
+                                "name": f"P{i + 1}",
+                                "value": raw_params[i],
+                                "min": 0,
+                                "max": 100,
+                                "defaultValue": raw_params[i],
+                            }
+                            for i in range(4)
+                        ],
+                    }
+                )
+
+    return {
+        "slotNumber": slot_number,
+        "name": name,
+        "effects": effects,
+        "isDirty": False,
+    }
+
+
 class ZoomMidiBridge:
     """Gerencia a comunicação USB-MIDI e a exportação de patches."""
 
     def __init__(self, export_dir: str = "patches"):
         self.export_dir = export_dir
+        self._midi_lock = threading.Lock()
+        self._active_slot = 17
         os.makedirs(self.export_dir, exist_ok=True)
 
     def _find_zoom_ports(self):
@@ -152,30 +262,90 @@ class ZoomMidiBridge:
     @contextmanager
     def _editor_session(self):
         """
-        Abre a porta MIDI de saída da Zoom G1X Four em Editor Mode (0x50) e garante,
-        via try...finally, o envio de saída do Editor Mode (0x51) e o fechamento seguro
-        da porta mesmo em caso de exceção no meio da transmissão.
+        Abre a porta MIDI de saída da Zoom G1X Four em Editor Mode (0x50) com timeout
+        explícito de lock e garante, via try...finally, o envio de saída do Editor Mode
+        (0x51) e o fechamento seguro da porta mesmo em caso de erro.
         """
-        out_p, _ = self._find_zoom_ports()
-        if not out_p:
-            raise RuntimeError("Zoom G1X Four não encontrada nas portas MIDI de saída.")
-
-        port = mido.open_output(out_p)
+        if not self._midi_lock.acquire(timeout=MIDI_LOCK_TIMEOUT_SEC):
+            raise TimeoutError("Timeout aguardando lock da porta USB-MIDI da Zoom G1X Four.")
         try:
-            port.send(mido.Message("sysex", data=SYSEX_EDITOR_ON))
-            time.sleep(0.08)
-            yield port
-        finally:
+            out_p, _ = self._find_zoom_ports()
+            if not out_p:
+                raise RuntimeError("Zoom G1X Four não encontrada nas portas MIDI de saída.")
+
+            port = mido.open_output(out_p)
             try:
-                port.send(mido.Message("sysex", data=SYSEX_EDITOR_OFF))
-                time.sleep(0.05)
-            except Exception:
-                pass
+                port.send(mido.Message("sysex", data=SYSEX_EDITOR_ON))
+                time.sleep(0.06)
+                yield port
             finally:
                 try:
-                    port.close()
+                    port.send(mido.Message("sysex", data=SYSEX_EDITOR_OFF))
+                    time.sleep(0.05)
                 except Exception:
                     pass
+                finally:
+                    try:
+                        port.close()
+                    except Exception:
+                        pass
+        finally:
+            self._midi_lock.release()
+
+    @contextmanager
+    def _editor_duplex_session(self):
+        """
+        Abre portas MIDI de entrada e saída em Editor Mode (0x50) com timeout explícito
+        de lock, garantindo saída do Editor Mode (0x51) e fechamento seguro no finally.
+        """
+        if not self._midi_lock.acquire(timeout=MIDI_LOCK_TIMEOUT_SEC):
+            raise TimeoutError("Timeout aguardando lock bidirecional da porta USB-MIDI.")
+        try:
+            out_p, in_p = self._find_zoom_ports()
+            if not out_p or not in_p:
+                raise RuntimeError("Portas MIDI bidirecionais da Zoom G1X Four não encontradas.")
+
+            outport = None
+            inport = None
+            try:
+                outport = mido.open_output(out_p)
+                inport = mido.open_input(in_p)
+                while inport.poll() is not None:
+                    pass
+                outport.send(mido.Message("sysex", data=SYSEX_EDITOR_ON))
+                time.sleep(0.06)
+                yield outport, inport
+            finally:
+                if outport is not None:
+                    try:
+                        outport.send(mido.Message("sysex", data=SYSEX_EDITOR_OFF))
+                        time.sleep(0.05)
+                    except Exception:
+                        pass
+                    try:
+                        outport.close()
+                    except Exception:
+                        pass
+                if inport is not None:
+                    try:
+                        inport.close()
+                    except Exception:
+                        pass
+        finally:
+            self._midi_lock.release()
+
+    @staticmethod
+    def _wait_for_sysex(inport, predicate, timeout: float = MIDI_READ_TIMEOUT_SEC):
+        """Aguarda uma mensagem SysEx compatível até o timeout explícito sem bloquear indefinidamente."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            msg = inport.poll()
+            if msg is not None:
+                if msg.type == "sysex" and predicate(msg.data):
+                    return msg
+            else:
+                time.sleep(0.01)
+        return None
 
     @staticmethod
     def _slot_to_bank_loc(slot: int) -> tuple[int, int, int]:
@@ -264,6 +434,7 @@ class ZoomMidiBridge:
                 time.sleep(0.12)
 
             sent_live = True
+            self._active_slot = patch.slot
 
         return {
             "status": "success",
@@ -272,4 +443,153 @@ class ZoomMidiBridge:
             "saved_file": file_path,
             "sent_to_hardware": sent_live,
             "dsp_usage_percent": sum(EFFECTS_CATALOG[e.effect_id].dsp_cost for e in patch.effects),
+        }
+
+    def read_current_patch(
+        self, slot_number: int | None = None, timeout: float = MIDI_READ_TIMEOUT_SEC
+    ) -> dict[str, Any] | None:
+        """Lê o patch ativo na RAM da G1X Four via SysEx 0x29 com timeout explícito e saída 0x51."""
+        if not self.is_connected():
+            return None
+
+        target_slot = slot_number if slot_number is not None else self._active_slot
+        with self._editor_duplex_session() as (outport, inport):
+            if slot_number is not None:
+                _, bank, loc = self._slot_to_bank_loc(slot_number)
+                outport.send(mido.Message("control_change", control=32, value=bank))
+                outport.send(mido.Message("program_change", program=loc))
+                time.sleep(0.1)
+                self._active_slot = slot_number
+
+            while inport.poll() is not None:
+                pass
+            outport.send(mido.Message("sysex", data=ZOOM_SYSEX_HEADER + [0x29]))
+            msg = self._wait_for_sysex(
+                inport,
+                lambda d: len(d) > 10 and d[3] == 0x28,
+                timeout=timeout,
+            )
+            if msg is not None:
+                raw = decode_7bit(list(msg.data)[4:])
+                return parse_ptcf_binary(raw, target_slot)
+        return None
+
+    def read_flash_patch(
+        self, slot: int, timeout: float = MIDI_READ_TIMEOUT_SEC
+    ) -> dict[str, Any] | None:
+        """Lê um slot diretamente da memória Flash via SysEx 0x46 com timeout explícito."""
+        if not self.is_connected():
+            return None
+
+        _, bank, loc = self._slot_to_bank_loc(slot)
+        with self._editor_duplex_session() as (outport, inport):
+            while inport.poll() is not None:
+                pass
+            outport.send(
+                mido.Message(
+                    "sysex",
+                    data=ZOOM_SYSEX_HEADER
+                    + [0x46, 0x00, 0x00, bank & 0x7F, (bank >> 7) & 0x7F, loc & 0x7F, (loc >> 7) & 0x7F],
+                )
+            )
+            msg = self._wait_for_sysex(
+                inport,
+                lambda d: len(d) == 886 and d[3] == 0x45,
+                timeout=timeout,
+            )
+            if msg is not None:
+                raw = decode_7bit(list(msg.data)[12:881])
+                return parse_ptcf_binary(raw, slot)
+        return None
+
+    def set_live_parameter(self, slot_index: int, param_id: int, value: int) -> bool:
+        """Envia atualização ao vivo de parâmetro na RAM via SysEx 0x31 (com saída 0x51 segura)."""
+        if not self.is_connected():
+            return False
+
+        clamped_slot = max(0, min(4, int(slot_index)))
+        clamped_val = max(0, min(3000, int(value)))
+        with self._editor_session() as port:
+            port.send(
+                mido.Message(
+                    "sysex",
+                    data=ZOOM_SYSEX_HEADER
+                    + [
+                        0x31,
+                        clamped_slot,
+                        (int(param_id) + 2) & 0x7F,
+                        clamped_val & 0x7F,
+                        (clamped_val >> 7) & 0x7F,
+                    ],
+                )
+            )
+            time.sleep(0.03)
+        return True
+
+    def set_live_bypass(self, slot_index: int, bypassed: bool) -> bool:
+        """Liga/desliga (bypass) um bloco de efeito ao vivo na RAM via SysEx 0x31."""
+        if not self.is_connected():
+            return False
+
+        clamped_slot = max(0, min(4, int(slot_index)))
+        with self._editor_session() as port:
+            port.send(
+                mido.Message(
+                    "sysex",
+                    data=ZOOM_SYSEX_HEADER + [0x31, clamped_slot, 0x00, 0x00 if bypassed else 0x01, 0x00],
+                )
+            )
+            time.sleep(0.03)
+        return True
+
+    def list_saved_patches(self) -> list[dict[str, Any]]:
+        """Lista os arquivos .zptc exportados localmente em export_dir."""
+        results: list[dict[str, Any]] = []
+        if not os.path.isdir(self.export_dir):
+            return results
+
+        for fname in sorted(os.listdir(self.export_dir)):
+            if not fname.lower().endswith(".zptc"):
+                continue
+            fpath = os.path.join(self.export_dir, fname)
+            match = re.match(r"^slot_(\d+)_", fname)
+            slot_num = int(match.group(1)) if match else 17
+            try:
+                with open(fpath, "rb") as f:
+                    raw = f.read()
+                parsed = parse_ptcf_binary(raw, slot_num)
+                results.append(
+                    {
+                        "filename": fname,
+                        "path": fpath,
+                        "slotNumber": slot_num,
+                        "name": parsed["name"],
+                        "effectCount": len(parsed["effects"]),
+                    }
+                )
+            except Exception:
+                results.append(
+                    {
+                        "filename": fname,
+                        "path": fpath,
+                        "slotNumber": slot_num,
+                        "name": fname[:10].ljust(10),
+                        "effectCount": 0,
+                    }
+                )
+        return results
+
+    def get_device_status(self) -> dict[str, Any]:
+        """Retorna status USB-MIDI, firmware, slot ativo e leitura 0x29 do patch atual."""
+        out_p, in_p = self._find_zoom_ports()
+        connected = out_p is not None and in_p is not None
+        current_patch = self.read_current_patch(self._active_slot) if connected else None
+        return {
+            "device": "Zoom G1X Four",
+            "firmware": "2.00",
+            "connected": connected,
+            "midi_output": out_p,
+            "midi_input": in_p,
+            "active_slot": self._active_slot,
+            "current_patch": current_patch,
         }
