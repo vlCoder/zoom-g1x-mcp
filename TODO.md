@@ -21,17 +21,14 @@ Checklist de entregas concluídas e próximas evoluções técnicas do projeto (
 
 ---
 
-## [ ] Próximos Passos — UX & Offline Sync (`web/`)
+## [x] Concluído — UX & Offline Sync (`web/`)
 
-- [ ] **Chave Seletora 16-bit (`ToggleSwitch`) para parâmetros binários (`0/1`):**
-  - *Contexto:* Parâmetros de liga/desliga (`param.max - param.min === 1`, como o `BOOST` no `TS_DRIVE`) têm UX ruim em knobs rotativos contínuos.
-  - *Spec:* Criar o componente `ToggleSwitch.tsx` (alavanca metálica 16-bit para cima = `ON` / para baixo = `OFF` com clique simples) e renderizá-lo automaticamente no `PedalChassis` sempre que `param.max - param.min === 1`.
-- [ ] **Offline Staging & Sync Queue (`localStorage` + `PUSH TO PEDAL`):**
-  - *Contexto:* Permitir criar e editar timbres no modo `MOCK` sem a pedaleira conectada (ex.: montar um preset do Bring Me The Horizon no slot `19`) e descarregar para a Zoom G1X Four depois.
-  - *Spec:* Persistir patches editados offline no `localStorage` com flag `pendingSync: true` e badge `PENDING SYNC` no seletor de presets. Ao alternar para o modo `LIVE` com a pedaleira conectada na USB, exibir botão `PUSH TO PEDAL` no `StudioHeader` para gravar o patch pendente via SysEx `0x45` (`saveToFlash`).
-- [ ] **Guia Interativo / Onboarding (`? HELP / TOUR`):**
-  - *Contexto:* Facilitar o entendimento do estúdio para novos usuários e contribuidores open-source.
-  - *Spec:* Adicionar botão `?` no `StudioHeader` que abre um overlay/tour guiado 16-bit explicando: (1) Visor LCD & Medidor DSP, (2) Cadeia de 5 Slots & Controles (`RotaryKnob` / `ToggleSwitch`), (3) `MOCK` vs `LIVE` e `SAVE TO FLASH (0x45)`, e (4) `AI MCP Assistant`.
+- [x] **Chave Seletora 16-bit (`ToggleSwitch`) para parâmetros binários (`0/1`):**
+  - *Implementação:* Função pura `isBinaryParameter` (`src/domain/rules/parameterRules.ts`), componente `ToggleSwitch.tsx` (alavanca vertical 16-bit `ON/OFF` + LED + destaque IA) integrado automaticamente no `PedalChassis` para parâmetros `param.max - param.min === 1` (ex.: `BOOST`, `MODE`, `INPUT`, `DETCT`, `MIC`, `TAIL`).
+- [x] **Offline Staging & Sync Queue (`localStorage` + `PUSH TO PEDAL`):**
+  - *Implementação:* Repositório `offlinePatchStorage.ts`, fila `pendingSyncSlots` + ação `pushPendingPatchesToPedal()` no `usePedalboardStore`, badge `PENDING SYNC` no seletor de presets e botão `PUSH TO PEDAL` no `StudioHeader` quando em modo `LIVE` com MIDI conectado.
+- [x] **Guia Interativo / Onboarding (`? HELP / TOUR`):**
+  - *Implementação:* Modal 16-bit `StudioHelpModal.tsx` (passos `1/4` a `4/4` cobrindo LCD/DSP, 5 slots/`RotaryKnob`/`ToggleSwitch`, `MOCK` vs `LIVE`/`0x45` e `AI MCP Assistant`) acionado pelo botão `[ ? ]` no `StudioHeader`.
 
 ---
 

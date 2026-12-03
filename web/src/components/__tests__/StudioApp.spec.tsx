@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../App'
-import { resetPedalboardStore } from '../../store/usePedalboardStore'
+import { resetPedalboardStore, usePedalboardStore } from '../../store/usePedalboardStore'
 
 describe('StudioApp integration', () => {
   beforeEach(() => {
@@ -56,5 +56,53 @@ describe('StudioApp integration', () => {
     expect(screen.getByTestId('pedal-NYC_MUFF')).toBeTruthy()
     expect(screen.getByTestId('pedal-MS_800')).toBeTruthy()
     expect(screen.getByText('SIAMESE DR')).toBeTruthy()
+  })
+
+  it('renders ToggleSwitch for binary parameters like BOOST on TS_DRIVE and toggles ON/OFF with single click', async () => {
+    render(<App />)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const boostSwitch = screen.getByRole('switch', { name: 'BOOST' })
+    expect(boostSwitch.getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(boostSwitch)
+    expect(boostSwitch.getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('pending-sync-badge')).toBeTruthy()
+
+    // Simulate LIVE mode + MIDI connected to reveal PUSH TO PEDAL button
+    act(() => {
+      usePedalboardStore.setState({ isMockMode: false, midiConnected: true })
+    })
+    expect(screen.getByRole('button', { name: /PUSH TO PEDAL/i })).toBeTruthy()
+  })
+
+  it('opens StudioHelpModal via [ ? ] button and navigates through steps 1/4 to 4/4', async () => {
+    render(<App />)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir guia interativo' }))
+    expect(screen.getByRole('dialog', { name: 'Guia Interativo 16-Bit Studio' })).toBeTruthy()
+    expect(screen.getByText('1/4')).toBeTruthy()
+    expect(screen.getByText('Visor LCD & Medidor DSP')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /NEXT/i }))
+    expect(screen.getByText('2/4')).toBeTruthy()
+    expect(screen.getByText('Cadeia de 5 Slots & Controles')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /NEXT/i }))
+    expect(screen.getByText('3/4')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /NEXT/i }))
+    expect(screen.getByText('4/4')).toBeTruthy()
+    expect(screen.getByText('AI MCP Assistant')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /FINISH/i }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

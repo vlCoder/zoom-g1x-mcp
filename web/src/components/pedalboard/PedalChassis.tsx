@@ -1,7 +1,9 @@
 import type { EffectSlot } from '../../domain/entities/patch'
+import { isBinaryParameter } from '../../domain/rules/parameterRules'
 import { resolvePedalSkin } from '../../domain/skins/pedalSkins'
 import { usePedalboardStore } from '../../store/usePedalboardStore'
 import { RotaryKnob } from './RotaryKnob'
+import { ToggleSwitch } from './ToggleSwitch'
 
 export interface PedalChassisProps {
   effect: EffectSlot
@@ -54,18 +56,35 @@ export function PedalChassis({ effect }: PedalChassisProps) {
         >
           {effect.parameters.map((param) => {
             const paramKey = `${effect.slotIndex}-${param.id}`
+            const paramLabelColor =
+              skin.accentPanelBg && effect.effectId === 'NYC_MUFF'
+                ? '#18181B'
+                : skin.labelColor
+            const isHighlighted = Boolean(recentlyAiUpdatedParams[paramKey])
+
+            if (isBinaryParameter(param)) {
+              return (
+                <ToggleSwitch
+                  key={param.id}
+                  param={param}
+                  labelColor={paramLabelColor}
+                  compact={isCompact}
+                  isAiHighlighted={isHighlighted}
+                  onChange={(nextValue) =>
+                    changeKnobValue(effect.slotIndex, Number(param.id), nextValue)
+                  }
+                />
+              )
+            }
+
             return (
               <RotaryKnob
                 key={param.id}
                 param={param}
                 knobColor={skin.knobColor}
-                labelColor={
-                  skin.accentPanelBg && effect.effectId === 'NYC_MUFF'
-                    ? '#18181B'
-                    : skin.labelColor
-                }
+                labelColor={paramLabelColor}
                 compact={isCompact}
-                isAiHighlighted={Boolean(recentlyAiUpdatedParams[paramKey])}
+                isAiHighlighted={isHighlighted}
                 onChange={(nextValue) =>
                   changeKnobValue(effect.slotIndex, Number(param.id), nextValue)
                 }

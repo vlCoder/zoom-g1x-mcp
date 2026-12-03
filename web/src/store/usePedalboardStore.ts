@@ -11,6 +11,14 @@ import type {
   PresetSummary,
   WsIncomingEvent,
 } from '../services/ports/pedalboardGateway'
+import {
+  clearOfflinePatches,
+  getAllOfflinePatches,
+  getOfflinePatch,
+  getPendingSyncSlots,
+  removeOfflinePatch,
+  saveOfflinePatch,
+} from '../services/storage/offlinePatchStorage'
 
 const DEFAULT_INITIAL_SLOT = 17
 const AI_HIGHLIGHT_DURATION_MS = 800
@@ -33,6 +41,8 @@ export interface PedalboardState {
   activeSkill: string | null
   isAiProcessing: boolean
   recentlyAiUpdatedParams: Record<string, boolean>
+  pendingSyncSlots: number[]
+  isPushingPending: boolean
 
   initialize: () => Promise<void>
   selectSlot: (slotNumber: number) => Promise<void>
@@ -40,6 +50,7 @@ export interface PedalboardState {
   changeKnobValue: (slotIndex: number, paramId: number, value: number) => void
   togglePedalBypass: (slotIndex: number) => void
   saveCurrentPatchToFlash: () => Promise<void>
+  pushPendingPatchesToPedal: () => Promise<void>
   submitAiPrompt: (prompt: string) => Promise<void>
   toggleGatewayMode: () => Promise<void>
 }
@@ -79,6 +90,8 @@ function createInitialState(useMock: boolean = isDefaultMockMode()) {
     activeSkill: null,
     isAiProcessing: false,
     recentlyAiUpdatedParams: {} as Record<string, boolean>,
+    pendingSyncSlots: getPendingSyncSlots(),
+    isPushingPending: false,
   }
 }
 
@@ -126,8 +139,12 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
 
       case 'PATCH_UPDATED': {
         const { patch, updatedParamKeys } = event.payload
+        const pendingSyncSlots = get().isMockMode
+          ? saveOfflinePatch(patch)
+          : get().pendingSyncSlots
         set((state) => ({
           currentPatch: patch,
+          pendingSyncSlots,
           presets: state.presets.map((preset) =>
             preset.slotNumber === patch.slotNumber
               ? { ...preset, name: patch.name }
@@ -217,22 +234,40 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
     initialize: async () => {
       const { isMockMode } = get()
       const gateway = ensureGatewayConnected(isMockMode)
-      const [presets, initialPatch] = await Promise.all([
+      const [rawPresets, fetchedPatch] = await Promise.all([
         gateway.listPresets(),
         gateway.getPatch(DEFAULT_INITIAL_SLOT),
       ])
 
+      const stagedList = getAllOfflinePatches()
+      const stagedBySlot = new Map(
+        stagedList.map((entry) => [entry.patch.slotNumber, entry.patch]),
+      )
+
+      const mergedPresets = rawPresets.map((preset) => {
+        const staged = stagedBySlot.get(preset.slotNumber)
+        return staged ? { ...preset, name: staged.name } : preset
+      })
+
+      const initialPatch =
+        isMockMode && stagedBySlot.has(DEFAULT_INITIAL_SLOT)
+          ? stagedBySlot.get(DEFAULT_INITIAL_SLOT)!
+          : fetchedPatch
+
       set({
-        presets,
+        presets: mergedPresets,
         currentPatch: initialPatch,
+        pendingSyncSlots: getPendingSyncSlots(),
         lastTelemetryMsg: `LOADED Slot ${initialPatch.slotNumber} "${initialPatch.name.trim()}"`,
       })
     },
 
     selectSlot: async (slotNumber: number) => {
       const targetSlot = clampSlotNumber(slotNumber)
-      const gateway = activeGateway ?? ensureGatewayConnected(get().isMockMode)
-      const patch = await gateway.getPatch(targetSlot)
+      const { isMockMode } = get()
+      const gateway = activeGateway ?? ensureGatewayConnected(isMockMode)
+      const staged = isMockMode ? getOfflinePatch(targetSlot) : null
+      const patch = staged ? staged.patch : await gateway.getPatch(targetSlot)
       set({
         currentPatch: patch,
         lastTelemetryMsg: `PC Slot ${patch.slotNumber} "${patch.name.trim()}"`,
@@ -241,18 +276,28 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
 
     updatePatchName: (rawName: string) => {
       const normalized = normalizePatchName(rawName)
-      set((state) => {
-        if (!state.currentPatch) {
-          return state
-        }
-        return {
-          currentPatch: {
-            ...state.currentPatch,
-            name: normalized,
-            isDirty: true,
-          },
-          lastTelemetryMsg: `RENAME Slot ${state.currentPatch.slotNumber} "${normalized.trim()}"`,
-        }
+      const state = get()
+      if (!state.currentPatch) {
+        return
+      }
+      const nextPatch: Patch = {
+        ...state.currentPatch,
+        name: normalized,
+        isDirty: true,
+      }
+      const pendingSyncSlots = state.isMockMode
+        ? saveOfflinePatch(nextPatch)
+        : state.pendingSyncSlots
+
+      set({
+        currentPatch: nextPatch,
+        pendingSyncSlots,
+        presets: state.presets.map((preset) =>
+          preset.slotNumber === nextPatch.slotNumber
+            ? { ...preset, name: normalized }
+            : preset,
+        ),
+        lastTelemetryMsg: `RENAME Slot ${nextPatch.slotNumber} "${normalized.trim()}"`,
       })
     },
 
@@ -279,13 +324,19 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
         }
       })
 
+      const nextPatch: Patch = {
+        ...state.currentPatch,
+        effects: updatedEffects,
+        isDirty: true,
+      }
+      const pendingSyncSlots = state.isMockMode
+        ? saveOfflinePatch(nextPatch)
+        : state.pendingSyncSlots
+
       set({
-        currentPatch: {
-          ...state.currentPatch,
-          effects: updatedEffects,
-          isDirty: true,
-        },
-        lastTelemetryMsg: `0x31 Slot ${state.currentPatch.slotNumber} Param ${paramId} = ${clampedValue}`,
+        currentPatch: nextPatch,
+        pendingSyncSlots,
+        lastTelemetryMsg: `0x31 Slot ${nextPatch.slotNumber} Param ${paramId} = ${clampedValue}`,
       })
 
       activeGateway?.setParameter(slotIndex, paramId, clampedValue)
@@ -306,13 +357,19 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
         return { ...effect, bypassed: nextBypassed }
       })
 
+      const nextPatch: Patch = {
+        ...state.currentPatch,
+        effects: updatedEffects,
+        isDirty: true,
+      }
+      const pendingSyncSlots = state.isMockMode
+        ? saveOfflinePatch(nextPatch)
+        : state.pendingSyncSlots
+
       set({
-        currentPatch: {
-          ...state.currentPatch,
-          effects: updatedEffects,
-          isDirty: true,
-        },
-        lastTelemetryMsg: `0x31 Slot ${state.currentPatch.slotNumber} FX ${slotIndex} ${nextBypassed ? 'BYPASS' : 'ON'}`,
+        currentPatch: nextPatch,
+        pendingSyncSlots,
+        lastTelemetryMsg: `0x31 Slot ${nextPatch.slotNumber} FX ${slotIndex} ${nextBypassed ? 'BYPASS' : 'ON'}`,
       })
 
       activeGateway?.toggleBypass(slotIndex, nextBypassed)
@@ -330,17 +387,78 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
       }
       await gateway.saveToFlash(normalizedPatch)
 
+      const pendingSyncSlots = isMockMode
+        ? saveOfflinePatch(normalizedPatch)
+        : removeOfflinePatch(normalizedPatch.slotNumber)
+
       set((state) => ({
         currentPatch: state.currentPatch
           ? { ...state.currentPatch, name: normalizedPatch.name, isDirty: false }
           : null,
+        pendingSyncSlots,
         presets: state.presets.map((preset) =>
           preset.slotNumber === normalizedPatch.slotNumber
             ? { ...preset, name: normalizedPatch.name }
             : preset,
         ),
-        lastTelemetryMsg: `0x45 FLASH SAVED Slot ${normalizedPatch.slotNumber}`,
+        lastTelemetryMsg: isMockMode
+          ? `STAGED OFFLINE Slot ${normalizedPatch.slotNumber} (PENDING SYNC)`
+          : `0x45 FLASH SAVED Slot ${normalizedPatch.slotNumber}`,
       }))
+    },
+
+    pushPendingPatchesToPedal: async () => {
+      const { isMockMode, midiConnected } = get()
+      const pending = getAllOfflinePatches()
+      if (pending.length === 0) {
+        return
+      }
+      const gateway = activeGateway ?? ensureGatewayConnected(isMockMode)
+      if (!midiConnected && !isMockMode) {
+        return
+      }
+
+      set({ isPushingPending: true })
+      let syncedCount = 0
+      try {
+        for (const entry of pending) {
+          const normalizedPatch: Patch = {
+            ...entry.patch,
+            name: normalizePatchName(entry.patch.name),
+            isDirty: false,
+          }
+          await gateway.saveToFlash(normalizedPatch)
+          const remainingSlots = removeOfflinePatch(normalizedPatch.slotNumber)
+          syncedCount += 1
+
+          set((state) => ({
+            pendingSyncSlots: remainingSlots,
+            currentPatch:
+              state.currentPatch &&
+              state.currentPatch.slotNumber === normalizedPatch.slotNumber
+                ? { ...normalizedPatch, isDirty: false }
+                : state.currentPatch,
+            presets: state.presets.map((preset) =>
+              preset.slotNumber === normalizedPatch.slotNumber
+                ? { ...preset, name: normalizedPatch.name }
+                : preset,
+            ),
+          }))
+        }
+
+        set((state) => ({
+          aiLogs: [
+            ...state.aiLogs,
+            createLogEntry(
+              'SYSTEM',
+              `PUSH TO PEDAL concluído: ${syncedCount} patch(es) gravado(s) na Flash via SysEx 0x45.`,
+            ),
+          ],
+          lastTelemetryMsg: `0x45 PUSHED ${syncedCount} PATCH(ES) TO PEDAL`,
+        }))
+      } finally {
+        set({ isPushingPending: false })
+      }
     },
 
     submitAiPrompt: async (prompt: string) => {
@@ -406,12 +524,15 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
   }
 })
 
-export function resetPedalboardStore(useMock = true): void {
+export function resetPedalboardStore(useMock = true, clearStorage = true): void {
   if (activeGateway) {
     activeGateway.disconnect()
     activeGateway = null
   }
   clearAllHighlightTimers()
+  if (clearStorage) {
+    clearOfflinePatches()
+  }
   logSequence = 0
   usePedalboardStore.setState(createInitialState(useMock))
 }
