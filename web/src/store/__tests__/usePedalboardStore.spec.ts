@@ -100,4 +100,25 @@ describe('usePedalboardStore (MockPedalboardGateway)', () => {
     await usePedalboardStore.getState().selectSlot(60)
     expect(usePedalboardStore.getState().currentPatch?.slotNumber).toBe(10)
   })
+
+  it('stages offline edits in localStorage as pendingSync and clears them on pushPendingPatchesToPedal', async () => {
+    await usePedalboardStore.getState().initialize()
+
+    // Edit slot 17 in MOCK mode -> staged in localStorage
+    usePedalboardStore.getState().updatePatchName('BMTH DROP')
+    usePedalboardStore.getState().changeKnobValue(1, 1, 1) // BOOST ON
+
+    expect(usePedalboardStore.getState().pendingSyncSlots).toEqual([17])
+
+    // Reloading in MOCK mode preserves staged patch from localStorage
+    resetPedalboardStore(true, false)
+    await usePedalboardStore.getState().initialize()
+    expect(usePedalboardStore.getState().pendingSyncSlots).toEqual([17])
+    expect(usePedalboardStore.getState().currentPatch?.name).toBe('BMTH DROP ')
+
+    // Push pending patches via saveToFlash (0x45) clears pendingSyncSlots
+    await usePedalboardStore.getState().pushPendingPatchesToPedal()
+    expect(usePedalboardStore.getState().pendingSyncSlots).toEqual([])
+    expect(usePedalboardStore.getState().lastTelemetryMsg).toContain('0x45 PUSHED 1 PATCH(ES)')
+  })
 })

@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Cpu, HardDrive, Radio, Wifi, WifiOff } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  HardDrive,
+  HelpCircle,
+  Radio,
+  UploadCloud,
+  Wifi,
+  WifiOff,
+} from 'lucide-react'
 import { calculateDspLoad } from '../../domain/rules/dspCalculator'
 import { usePedalboardStore } from '../../store/usePedalboardStore'
+import { StudioHelpModal } from '../onboarding/StudioHelpModal'
 
 const DSP_SEGMENTS = 10
 
@@ -22,15 +33,25 @@ export function StudioHeader() {
   const midiConnected = usePedalboardStore((s) => s.midiConnected)
   const wsConnected = usePedalboardStore((s) => s.wsConnected)
   const isMockMode = usePedalboardStore((s) => s.isMockMode)
+  const pendingSyncSlots = usePedalboardStore((s) => s.pendingSyncSlots)
+  const isPushingPending = usePedalboardStore((s) => s.isPushingPending)
 
   const selectSlot = usePedalboardStore((s) => s.selectSlot)
   const updatePatchName = usePedalboardStore((s) => s.updatePatchName)
   const saveCurrentPatchToFlash = usePedalboardStore((s) => s.saveCurrentPatchToFlash)
+  const pushPendingPatchesToPedal = usePedalboardStore(
+    (s) => s.pushPendingPatchesToPedal,
+  )
   const toggleGatewayMode = usePedalboardStore((s) => s.toggleGatewayMode)
 
   const [isEditingName, setIsEditingName] = useState(false)
   const [draftName, setDraftName] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+  const [isHelpOpen, setIsHelpOpen] = useState(false)
+
+  const pendingSet = new Set(pendingSyncSlots)
+  const canPushToPedal =
+    !isMockMode && midiConnected && pendingSyncSlots.length > 0
 
   useEffect(() => {
     if (currentPatch && !isEditingName) {
@@ -131,13 +152,17 @@ export function StudioHeader() {
             aria-label="Preset Quick-Selector"
             value={currentPatch?.slotNumber ?? 17}
             onChange={(e) => void selectSlot(Number(e.target.value))}
-            className="pixel-bevel-inset bg-[#111217] text-[#E4E4E7] font-telemetry text-xs px-2.5 py-1.5 min-w-[152px] outline-none focus:border-[#4ADE80]"
+            className="pixel-bevel-inset bg-[#111217] text-[#E4E4E7] font-telemetry text-xs px-2.5 py-1.5 min-w-[168px] outline-none focus:border-[#4ADE80]"
           >
-            {presets.map((preset) => (
-              <option key={preset.slotNumber} value={preset.slotNumber}>
-                {preset.slotNumber} — {preset.name.trim() || 'EMPTY'}
-              </option>
-            ))}
+            {presets.map((preset) => {
+              const isPending = pendingSet.has(preset.slotNumber)
+              return (
+                <option key={preset.slotNumber} value={preset.slotNumber}>
+                  {preset.slotNumber} — {preset.name.trim() || 'EMPTY'}
+                  {isPending ? ' [PENDING SYNC]' : ''}
+                </option>
+              )
+            })}
           </select>
 
           <button
@@ -150,6 +175,16 @@ export function StudioHeader() {
           >
             <ChevronRight className="w-4 h-4" />
           </button>
+
+          {pendingSyncSlots.length > 0 && (
+            <span
+              data-testid="pending-sync-badge"
+              title={`Slots pendentes de sincronização: ${pendingSyncSlots.join(', ')}`}
+              className="pixel-bevel-inset bg-[#451A03] text-[#FBBF24] font-pixel text-[8px] px-1.5 py-1 whitespace-nowrap"
+            >
+              PENDING SYNC ({pendingSyncSlots.length})
+            </span>
+          )}
         </div>
 
         {/* Centro (Destaque): Visor LCD Verde Fosforescente */}
@@ -218,13 +253,27 @@ export function StudioHeader() {
           </div>
         </div>
 
-        {/* Direita: SAVE TO FLASH + Badge WebSocket */}
-        <div className="flex items-center gap-2.5">
+        {/* Direita: PUSH TO PEDAL (se LIVE + pendentes) + SAVE TO FLASH + WebSocket + [ ? ] */}
+        <div className="flex items-center gap-2">
+          {canPushToPedal && (
+            <button
+              type="button"
+              disabled={isPushingPending}
+              onClick={() => void pushPendingPatchesToPedal()}
+              className="pixel-bevel px-3 py-2 bg-[#16A34A] hover:bg-[#22C55E] active:translate-y-[1px] disabled:opacity-50 font-pixel text-[9px] text-[#052E16] animate-pulse cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              {isPushingPending
+                ? 'PUSHING...'
+                : `PUSH TO PEDAL (${pendingSyncSlots.length})`}
+            </button>
+          )}
+
           <button
             type="button"
             disabled={!currentPatch || isSaving}
             onClick={() => void handleSave()}
-            className={`pixel-bevel px-3 py-2 font-pixel text-[9px] flex items-center gap-1.5 cursor-pointer active:translate-y-[1px] disabled:opacity-50 ${
+            className={`pixel-bevel px-3 py-2 font-pixel text-[9px] flex items-center gap-1.5 cursor-pointer active:translate-y-[1px] disabled:opacity-50 whitespace-nowrap ${
               currentPatch?.isDirty
                 ? 'bg-[#D97706] text-[#111217] animate-pulse hover:bg-[#F59E0B]'
                 : 'bg-[#27272A] text-[#E4E4E7] hover:bg-[#3F3F46]'
@@ -240,12 +289,25 @@ export function StudioHeader() {
             }`}
           >
             {wsConnected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-            <span className="hidden xl:inline">
+            <span className="hidden 2xl:inline">
               {wsConnected ? 'WebSocket connected' : 'WebSocket offline'}
             </span>
           </div>
+
+          <button
+            type="button"
+            aria-label="Abrir guia interativo"
+            title="Ajuda / Tour 16-Bit Studio"
+            onClick={() => setIsHelpOpen(true)}
+            className="pixel-bevel bg-[#27272A] hover:bg-[#3F3F46] active:translate-y-[1px] px-2 py-1.5 font-pixel text-[10px] text-[#6DFF7A] cursor-pointer flex items-center gap-1"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span>?</span>
+          </button>
         </div>
       </div>
+
+      <StudioHelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
     </header>
   )
 }
