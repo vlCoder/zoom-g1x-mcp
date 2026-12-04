@@ -142,14 +142,33 @@ export class LivePedalboardGateway implements IPedalboardGateway {
     }
   }
 
-  async sendAiPrompt(prompt: string): Promise<void> {
+  async sendAiPrompt(prompt: string, activeSlot?: number): Promise<void> {
     const response = await fetch(`${this.apiBaseUrl}/ai/prompt`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({
+        prompt,
+        ...(activeSlot !== undefined ? { active_slot: activeSlot, slot: activeSlot } : {}),
+      }),
     })
     if (!response.ok) {
-      throw new Error(`Falha ao enviar prompt para o servidor MCP (${response.status}).`)
+      throw new Error(`Falha ao enviar prompt para o backend (${response.status}).`)
+    }
+
+    // Fallback: se o WebSocket não estiver aberto no momento, ainda exibe o resumo retornado via HTTP
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      const data = (await response.json()) as { summary?: string; status?: string }
+      if (data.summary) {
+        this.listener?.({
+          type: 'AI_LOG',
+          payload: {
+            source: data.status === 'error' ? 'SYSTEM' : 'AI',
+            text: data.summary,
+            activeSkill: null,
+            isProcessing: false,
+          },
+        })
+      }
     }
   }
 

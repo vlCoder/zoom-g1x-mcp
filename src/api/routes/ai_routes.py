@@ -18,15 +18,17 @@ router = APIRouter(tags=["ai-ws"])
 
 class AiPromptRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
+    active_slot: int | None = Field(default=None, ge=10, le=59)
     slot: int | None = Field(default=None, ge=10, le=59)
 
 
 @router.post("/api/ai/prompt")
 async def run_ai_prompt(body: AiPromptRequest) -> dict[str, Any]:
     """Delega comandos em linguagem natural ao IntentRouter (CRUD de slots -> Timbre -> Orientação)."""
+    requested_slot = body.active_slot if body.active_slot is not None else body.slot
     try:
         route_res = await run_midi(
-            intent_router.route, body.prompt, body.slot, timeout=10.0
+            intent_router.route, body.prompt, requested_slot, timeout=10.0
         )
     except Exception as exc:
         await ws_manager.broadcast(

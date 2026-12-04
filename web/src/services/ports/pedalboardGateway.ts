@@ -59,6 +59,6 @@ export interface IPedalboardGateway {
   toggleBypass(slotIndex: number, bypassed: boolean): void
   /** Permanent Flash persistence (SysEx 0x45). */
   saveToFlash(patch: Patch): Promise<void>
-  /** Sends natural-language tone engineering prompt to the MCP server. */
-  sendAiPrompt(prompt: string): Promise<void>
+  /** Sends natural-language command/prompt to the MCP/FastAPI backend. */
+  sendAiPrompt(prompt: string, activeSlot?: number): Promise<void>
 }

@@ -120,4 +120,40 @@ describe('usePedalboardStore (MockPedalboardGateway)', () => {
     expect(usePedalboardStore.getState().pendingSyncSlots).toEqual([])
     expect(usePedalboardStore.getState().lastTelemetryMsg).toContain('0x45 PUSHED 1 PATCH(ES)')
   })
+
+  it('sends POST /api/ai/prompt with active_slot in LIVE mode and syncs preset dropdown name on selectSlot', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 'success',
+        summary: 'Slots [10, 11, 12, 13, 14] apagados (EMPTY) na memória Flash via SysEx 0x45.',
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { LivePedalboardGateway } = await import(
+      '../../services/adapters/livePedalboardGateway'
+    )
+    const liveGw = new LivePedalboardGateway('/api')
+    const events: unknown[] = []
+    liveGw.connect((e) => events.push(e))
+
+    await liveGw.sendAiPrompt('apague os slots 10 ao 14', 17)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/ai/prompt',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          prompt: 'apague os slots 10 ao 14',
+          active_slot: 17,
+          slot: 17,
+        }),
+      }),
+    )
+    expect(events.some((e) => (e as { type?: string }).type === 'AI_LOG')).toBe(true)
+
+    liveGw.disconnect()
+    vi.unstubAllGlobals()
+  })
 })

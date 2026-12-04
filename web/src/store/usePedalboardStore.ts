@@ -262,15 +262,18 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
         stagedList.map((entry) => [entry.patch.slotNumber, entry.patch]),
       )
 
-      const mergedPresets = rawPresets.map((preset) => {
-        const staged = stagedBySlot.get(preset.slotNumber)
-        return staged ? { ...preset, name: staged.name } : preset
-      })
-
       const initialPatch =
         isMockMode && stagedBySlot.has(DEFAULT_INITIAL_SLOT)
           ? stagedBySlot.get(DEFAULT_INITIAL_SLOT)!
           : fetchedPatch
+
+      const mergedPresets = rawPresets.map((preset) => {
+        if (preset.slotNumber === initialPatch.slotNumber) {
+          return { ...preset, name: initialPatch.name }
+        }
+        const staged = stagedBySlot.get(preset.slotNumber)
+        return staged ? { ...preset, name: staged.name } : preset
+      })
 
       set({
         presets: mergedPresets,
@@ -286,10 +289,15 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
       const gateway = activeGateway ?? ensureGatewayConnected(isMockMode)
       const staged = isMockMode ? getOfflinePatch(targetSlot) : null
       const patch = staged ? staged.patch : await gateway.getPatch(targetSlot)
-      set({
+      set((state) => ({
         currentPatch: patch,
+        presets: state.presets.map((preset) =>
+          preset.slotNumber === patch.slotNumber
+            ? { ...preset, name: patch.name }
+            : preset,
+        ),
         lastTelemetryMsg: `PC Slot ${patch.slotNumber} "${patch.name.trim()}"`,
-      })
+      }))
     },
 
     updatePatchName: (rawName: string) => {
@@ -485,6 +493,7 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
         return
       }
       const gateway = activeGateway ?? ensureGatewayConnected(get().isMockMode)
+      const activeSlot = get().currentPatch?.slotNumber
 
       set((state) => ({
         aiLogs: [...state.aiLogs, createLogEntry('USER', trimmed)],
@@ -492,7 +501,7 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
       }))
 
       try {
-        await gateway.sendAiPrompt(trimmed)
+        await gateway.sendAiPrompt(trimmed, activeSlot)
       } catch (error) {
         const message =
           error instanceof Error ? error.message : 'Erro ao processar prompt de IA.'

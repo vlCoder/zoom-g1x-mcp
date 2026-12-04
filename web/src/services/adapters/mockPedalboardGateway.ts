@@ -284,7 +284,10 @@ export class MockPedalboardGateway implements IPedalboardGateway {
     })
   }
 
-  async sendAiPrompt(prompt: string): Promise<void> {
+  async sendAiPrompt(prompt: string, activeSlot?: number): Promise<void> {
+    if (activeSlot !== undefined) {
+      this.activeSlot = activeSlot
+    }
     this.emit({
       type: 'AI_LOG',
       payload: {
