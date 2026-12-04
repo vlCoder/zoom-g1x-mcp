@@ -12,6 +12,13 @@ try:
     from mcp.server.mcpserver import MCPServer
 except ImportError:
     from mcp.server.fastmcp import FastMCP as MCPServer
+from application.use_cases import (
+    ClearSlotsUseCase,
+    CopySlotUseCase,
+    MoveSlotUseCase,
+    RenameSlotUseCase,
+    SwapSlotsUseCase,
+)
 from catalog import EFFECTS_CATALOG
 from validator import PatchConfig, EffectSlotInput
 from midi_bridge import ZoomMidiBridge
@@ -23,6 +30,12 @@ mcp = MCPServer("zoom-g1x-four")
 BASE_DIR = os.path.dirname(CURRENT_DIR)
 EXPORT_DIR = os.environ.get("ZOOM_EXPORT_DIR", os.path.join(BASE_DIR, "patches"))
 bridge = ZoomMidiBridge(export_dir=EXPORT_DIR)
+
+_clear_slots_uc = ClearSlotsUseCase(bridge)
+_copy_slot_uc = CopySlotUseCase(bridge)
+_move_slot_uc = MoveSlotUseCase(bridge)
+_swap_slots_uc = SwapSlotsUseCase(bridge)
+_rename_slot_uc = RenameSlotUseCase(bridge)
 
 
 @mcp.resource("zoom://hardware/status")
@@ -97,7 +110,7 @@ def switch_slot(slot: int) -> str:
 def clear_slots(slots: List[int]) -> str:
     """Apaga/limpa um ou mais slots graváveis (10 a 59) gravando 'EMPTY     ' na Flash."""
     try:
-        return json.dumps(bridge.clear_flash_slots(slots), indent=2)
+        return json.dumps(_clear_slots_uc.execute(slots), indent=2)
     except Exception as exc:
         return json.dumps({"status": "error", "message": str(exc)}, indent=2)
 
@@ -106,7 +119,7 @@ def clear_slots(slots: List[int]) -> str:
 def copy_slot(source_slot: int, target_slots: List[int]) -> str:
     """Copia o patch de source_slot (10 a 59) para um ou mais slots de destino via Flash 0x45."""
     try:
-        return json.dumps(bridge.copy_flash_slot(source_slot, target_slots), indent=2)
+        return json.dumps(_copy_slot_uc.execute(source_slot, target_slots), indent=2)
     except Exception as exc:
         return json.dumps({"status": "error", "message": str(exc)}, indent=2)
 
@@ -115,7 +128,7 @@ def copy_slot(source_slot: int, target_slots: List[int]) -> str:
 def move_slot(source_slot: int, target_slot: int) -> str:
     """Move um patch de source_slot para target_slot (10 a 59), limpando o slot de origem."""
     try:
-        return json.dumps(bridge.move_flash_slot(source_slot, target_slot), indent=2)
+        return json.dumps(_move_slot_uc.execute(source_slot, target_slot), indent=2)
     except Exception as exc:
         return json.dumps({"status": "error", "message": str(exc)}, indent=2)
 
@@ -124,7 +137,7 @@ def move_slot(source_slot: int, target_slot: int) -> str:
 def swap_slots(slot_a: int, slot_b: int) -> str:
     """Troca o conteúdo de dois slots graváveis (10 a 59) entre si na memória Flash."""
     try:
-        return json.dumps(bridge.swap_flash_slots(slot_a, slot_b), indent=2)
+        return json.dumps(_swap_slots_uc.execute(slot_a, slot_b), indent=2)
     except Exception as exc:
         return json.dumps({"status": "error", "message": str(exc)}, indent=2)
 
@@ -133,7 +146,7 @@ def swap_slots(slot_a: int, slot_b: int) -> str:
 def rename_slot(slot: int, new_name: str) -> str:
     """Renomeia um patch existente no slot (10 a 59) com até 10 caracteres ASCII."""
     try:
-        return json.dumps(bridge.rename_flash_slot(slot, new_name), indent=2)
+        return json.dumps(_rename_slot_uc.execute(slot, new_name), indent=2)
     except Exception as exc:
         return json.dumps({"status": "error", "message": str(exc)}, indent=2)
 
