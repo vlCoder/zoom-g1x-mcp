@@ -36,9 +36,16 @@ Checklist de entregas concluídas e próximas evoluções técnicas do projeto (
 
 - [x] Expor os endpoints REST (`/api/status`, `/api/catalog`, `/api/patches`, `/api/presets`, `/api/patches/{slot}`, `/api/live-param`, `/api/patches/flash`, `/api/patches/{slot}/flash`, `/api/ai/prompt`) e o canal WebSocket (`/ws`) no servidor Python/FastAPI (`src/api.py`) compatíveis com o contrato `IPedalboardGateway` (com CORS para `http://localhost:5173` e timeouts explícitos de 2–3s + `0x51` no `finally`).
 - [x] Testar o fluxo completo em modo `LIVE` com a Zoom G1X Four conectada via USB (`GET /api/status` lendo `0x29` do slot `17: OCEAN AVE`, `POST /api/live-param` enviando `0x31` e `WS /ws` validado via `TestClient`).
+- [x] **Dev Experience & Scripts:** Script unificado `yarn --cwd web dev` (`concurrently`) subindo FastAPI/WebSocket (`:8000`) e Vite (`:5173`) juntos (`db502f8`).
+- [x] **UX & Status da Conexão:** Seletor `OFFLINE SIM` / `USB LIVE`, deduplicação de erros no store, alinhamento do slot 17 (`OCEAN AVE`) aos 4 efeitos reais (`ZNR`, `TS_DRIVE`, `RECTI_ORG`, `MS4X12`) e enquadramento da `SignalChain` (`4f49b23` / `db502f8`).
+- [x] **Arquitetura Backend (Use Cases & Routers):** Desmembramento do monolito `src/api.py` em `src/application/use_cases/` (`ClearSlotsUseCase`, `CopySlotUseCase`, `MoveSlotUseCase`, `SwapSlotsUseCase`, `RenameSlotUseCase`, `UpdateLiveParamUseCase`, `GenerateToneUseCase`), `IntentRouter` sem fallback destrutivo, routers modulares em `src/api/` e reuso direto no servidor MCP `src/server.py` (`e53fbfc`).
+- [x] **Integração Ponta-a-Ponta & Refresh Físico:** Conexão do chat `AI MCP ASSISTANT` em modo `USB LIVE` com `POST /api/ai/prompt`, correção do binário `.zptc` vazio (`EMPTY     `) e envio de `Program Change` pós-gravação Flash (`0x45`) para atualizar o LCD físico da Zoom G1X Four imediatamente (`bec339c`).
 
 ---
 
-## [ ] Fase 5 — Demo & Documentação
+## [ ] Próximos Passos & Evoluções Pendentes
 
-- [ ] **Demo em Vídeo:** Gravar vídeo curto mostrando o fluxo completo: *prompt em linguagem natural → knobs sincronizando em tempo real → riff na Epiphone Les Paul Special + Borne Strike 30*.
+- [ ] **Testes em Hardware Físico (CRUD de Slots):** Validar ao vivo na Zoom G1X Four os comandos de cópia (`copy_slot`), movimentação (`move_slot`), troca (`swap_slots`) e renomeação (`rename_slot`) via `AI MCP ASSISTANT` e MCP Tools.
+- [ ] **Importação & Exportação de Arquivos `.zptc`:** Permitir importar/exportar presets `.zptc` diretamente pela interface `16-Bit Studio` (`web/`) para backup e compartilhamento com a comunidade.
+- [ ] **Expansão do Catálogo & Receitas de Timbres:** Adicionar novos módulos `.ZD2` (ex.: `HALL`, `SPRING`, `FD_TWR`, `COMP`, `DIST_1`) com calibração EDTB real e novas receitas de bandas/estilos no `GenerateToneUseCase` e na skill `guitar-tone-engineer`.
+- [ ] **Fase 5 — Demo em Vídeo & Documentação:** Gravar vídeo curto mostrando o fluxo completo: *prompt em linguagem natural → knobs sincronizando em tempo real → riff na Epiphone Les Paul Special + Borne Strike 30*.
