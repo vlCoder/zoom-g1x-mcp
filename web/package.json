@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "commands": "echo \"dev: FastAPI + Web (USB LIVE) | dev:web: apenas front (OFFLINE SIM) | dev:api: apenas FastAPI | build: gera bundle | lint: oxlint | preview: preview do build | test: Vitest CI | test:watch: Vitest interativo\"",
     "dev:web": "vite",
     "dev:api": "..\\.venv\\Scripts\\python.exe -m uvicorn src.api:app --reload --port 8000 --app-dir ..",
     "dev": "concurrently -n API,WEB -c cyan,green \"yarn dev:api\" \"yarn dev:web\"",
