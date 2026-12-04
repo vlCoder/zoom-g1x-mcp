@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 from typing import Any
 
@@ -182,10 +183,83 @@ def _patch_config_to_frontend(config: PatchConfig) -> dict[str, Any]:
     }
 
 
-def _synthesize_tone_from_prompt(prompt: str, slot: int) -> tuple[PatchConfig, str, list[str]]:
+def _extract_slot_numbers(text: str) -> list[int]:
+    """Extrai números de slots e expande intervalos como '10 ao 14', '10 a 14', '12-15'."""
+    slots: list[int] = []
+    consumed_spans: list[tuple[int, int]] = []
+
+    for m in re.finditer(r"\b(\d{1,2})\s*(?:-|ao|até|ate|a)\s*(\d{1,2})\b", text, re.IGNORECASE):
+        start, end = int(m.group(1)), int(m.group(2))
+        step = 1 if start <= end else -1
+        slots.extend(range(start, end + step, step))
+        consumed_spans.append(m.span())
+
+    for m in re.finditer(r"\b(\d{1,2})\b", text):
+        if any(s <= m.start() and m.end() <= e for s, e in consumed_spans):
+            continue
+        slots.append(int(m.group(1)))
+
+    return list(dict.fromkeys(slots))
+
+
+def _parse_slot_management_intent(prompt: str) -> tuple[str, dict[str, Any]] | None:
     """
-    Aplica as receitas calibradas da skill guitar-tone-engineer (1990-2010) respeitando
-    unity gain seguro (VOL 70-85), MS4X12 obrigatório e controle de graves no falante de 8".
+    Prioridade 1 — Roteador de gerenciamento de slots/memória (sem depender de skill).
+    Retorna (operação, argumentos) ou None se não for um comando de gerenciamento de slots.
+    """
+    stripped = prompt.strip()
+    lower = stripped.lower()
+
+    # 1. Renomear: "renomeie o slot 17 para BLINK 182"
+    rename_match = re.search(
+        r"(?:renomei[ae]|renomear|mude\s+o\s+nome\s+d[eo]|rename)\s+(?:o\s+)?(?:slot\s+)?(\d{1,2})\s+(?:para|como|to)\s+[\"']?(.+?)[\"']?\s*$",
+        stripped,
+        re.IGNORECASE,
+    )
+    if rename_match:
+        return (
+            "rename",
+            {"slot": int(rename_match.group(1)), "new_name": rename_match.group(2).strip()},
+        )
+
+    # 2. Trocar / Inverter: "troque o slot 12 com o 17"
+    if re.search(r"\b(troque|trocar|inverta|inverter|swap)\b", lower):
+        nums = _extract_slot_numbers(lower)
+        if len(nums) >= 2:
+            return ("swap", {"slot_a": nums[0], "slot_b": nums[1]})
+
+    # 3. Mover: "mova o slot 17 para o 20"
+    if re.search(r"\b(mova|mover|move)\b", lower):
+        nums = _extract_slot_numbers(lower)
+        if len(nums) >= 2:
+            return ("move", {"source_slot": nums[0], "target_slot": nums[1]})
+
+    # 4. Copiar / Gravar conteúdo de um slot em outro(s):
+    #    "copie o slot 17 para o 12", "grave o que está no slot 17 no slot 10 e 11"
+    if re.search(
+        r"\b(copie|copiar|duplique|duplicar|copy)\b|(?:grave|grava|salvar|salve|coloque|bote)\s+o\s+que\s+(?:está|esta)\s+no\s+slot",
+        lower,
+    ):
+        nums = _extract_slot_numbers(lower)
+        if len(nums) >= 2:
+            return ("copy", {"source_slot": nums[0], "target_slots": nums[1:]})
+
+    # 5. Apagar / Limpar / Zerar: "apague o slot 28", "limpe os slots 10 ao 14", "zerar 12-15"
+    if re.search(r"\b(apague|apagar|limpe|limpar|zere|zerar|delete|clear|esvazie|esvaziar)\b", lower):
+        nums = _extract_slot_numbers(lower)
+        if nums:
+            return ("clear", {"slots": nums})
+
+    return None
+
+
+def _synthesize_tone_from_prompt(
+    prompt: str, slot: int
+) -> tuple[PatchConfig, str, list[str]] | None:
+    """
+    Prioridade 2 — Engenharia de Timbre (skill guitar-tone-engineer 1990-2010).
+    Retorna None se o prompt não mencionar explicitamente banda, música, estilo, timbre ou pedal
+    (NUNCA usa fallback destrutivo).
     """
     text = prompt.lower()
 
@@ -259,22 +333,43 @@ def _synthesize_tone_from_prompt(prompt: str, slot: int) -> tuple[PatchConfig, s
             ["1-0", "2-2", "2-5", "2-6"],
         )
 
-    # Default: Pop Punk / Drop D (Yellowcard / Blink-182 / Face to Face)
-    cfg = PatchConfig(
-        slot=slot,
-        name="OCEAN AVE ",
-        effects=[
-            EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}),
-            EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 8, "BOOST": 0, "TONE": 70, "VOL": 75}),
-            EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 45, "MID": 72, "TREBLE": 70, "PRES": 58, "GAIN": 65, "VOL": 78}),
-            EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 45, "HI": 58, "LO": 50}),
-        ],
-    )
-    return (
-        cfg,
-        "Timbre Pop Punk Drop D aplicado: TS_DRIVE (clean boost) + RECTI_ORG (BASS 45, MID 72, GAIN 65, VOL 78) + MS4X12.",
-        ["1-2", "2-1", "2-2", "2-5", "2-6"],
-    )
+    if any(
+        k in text
+        for k in (
+            "yellowcard",
+            "ocean ave",
+            "blink",
+            "face to face",
+            "pop punk",
+            "skate punk",
+            "drop d",
+            "paramore",
+            "timbre",
+            "tone",
+            "recti",
+            "ms 800",
+            "ms_800",
+            "tube screamer",
+            "ts_drive",
+        )
+    ):
+        cfg = PatchConfig(
+            slot=slot,
+            name="OCEAN AVE ",
+            effects=[
+                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}),
+                EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 8, "BOOST": 0, "TONE": 70, "VOL": 75}),
+                EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 45, "MID": 72, "TREBLE": 70, "PRES": 58, "GAIN": 65, "VOL": 78}),
+                EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 45, "HI": 58, "LO": 50}),
+            ],
+        )
+        return (
+            cfg,
+            "Timbre Pop Punk Drop D aplicado: TS_DRIVE (clean boost) + RECTI_ORG (BASS 45, MID 72, GAIN 65, VOL 78) + MS4X12.",
+            ["1-2", "2-1", "2-2", "2-5", "2-6"],
+        )
+
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -411,10 +506,152 @@ async def save_slot_patch_to_flash(
 @app.post("/api/ai/prompt")
 async def run_ai_prompt(body: AiPromptRequest) -> dict[str, Any]:
     """
-    Hook do AiMcpAssistant: aplica receitas da skill guitar-tone-engineer,
-    grava na Zoom G1X Four via 0x45 e sincroniza em tempo real via WebSocket /ws.
+    Roteador de intenções do AiMcpAssistant:
+      - Prioridade 1: Gerenciamento de slots/memória (apagar, copiar, mover, trocar, renomear).
+      - Prioridade 2: Engenharia de timbre (guitar-tone-engineer) apenas com menção explícita.
+      - Sem fallback destrutivo: comandos não reconhecidos NUNCA gravam na Flash.
     """
+    # ------------------------------------------------------------------
+    # Prioridade 1: Gerenciamento de Slots (sem depender de skill)
+    # ------------------------------------------------------------------
+    slot_intent = _parse_slot_management_intent(body.prompt)
+    if slot_intent is not None:
+        op, args = slot_intent
+        await ws_manager.broadcast(
+            {
+                "type": "AI_LOG",
+                "payload": {
+                    "source": "SYSTEM",
+                    "text": f"Executando operação de memória '{op}' na Zoom G1X Four...",
+                    "activeSkill": "slot-manager",
+                    "isProcessing": True,
+                },
+            }
+        )
+        try:
+            affected_slots: list[int] = []
+            if op == "clear":
+                res = await _run_midi(bridge.clear_flash_slots, args["slots"], timeout=10.0)
+                affected_slots = res["cleared_slots"]
+                summary = f"Slots {affected_slots} apagados (EMPTY) na memória Flash via SysEx 0x45."
+            elif op == "copy":
+                res = await _run_midi(
+                    bridge.copy_flash_slot, args["source_slot"], args["target_slots"], timeout=10.0
+                )
+                affected_slots = res["target_slots"]
+                summary = (
+                    f"Slot {res['source_slot']} ('{res['patch_name']}') copiado para "
+                    f"slot(s) {res['target_slots']} na Flash via SysEx 0x45."
+                )
+            elif op == "move":
+                res = await _run_midi(
+                    bridge.move_flash_slot, args["source_slot"], args["target_slot"], timeout=10.0
+                )
+                affected_slots = [res["source_slot"], res["target_slot"]]
+                summary = (
+                    f"Slot {res['source_slot']} ('{res['patch_name']}') movido para o "
+                    f"slot {res['target_slot']} (origem limpa)."
+                )
+            elif op == "swap":
+                res = await _run_midi(
+                    bridge.swap_flash_slots, args["slot_a"], args["slot_b"], timeout=10.0
+                )
+                affected_slots = [res["slot_a"], res["slot_b"]]
+                summary = (
+                    f"Slots {res['slot_a']} ('{res['name_a']}') e {res['slot_b']} "
+                    f"('{res['name_b']}') trocados com sucesso na Flash."
+                )
+            else:  # rename
+                res = await _run_midi(
+                    bridge.rename_flash_slot, args["slot"], args["new_name"], timeout=10.0
+                )
+                affected_slots = [res["slot"]]
+                summary = f"Slot {res['slot']} renomeado para '{res['new_name'].strip()}' na Flash."
+
+            if bridge._active_slot in affected_slots:
+                if op == "clear" or (op == "move" and bridge._active_slot == args["source_slot"]):
+                    updated_patch = {
+                        "slotNumber": bridge._active_slot,
+                        "name": "EMPTY     ",
+                        "effects": [],
+                        "isDirty": False,
+                    }
+                else:
+                    updated_patch = await _run_midi(
+                        bridge.read_flash_patch, bridge._active_slot, timeout=5.0
+                    )
+                if updated_patch is not None:
+                    await ws_manager.broadcast(
+                        {"type": "PATCH_UPDATED", "payload": {"patch": updated_patch}}
+                    )
+
+            await ws_manager.broadcast(
+                {
+                    "type": "AI_LOG",
+                    "payload": {
+                        "source": "AI",
+                        "text": summary,
+                        "activeSkill": None,
+                        "isProcessing": False,
+                    },
+                }
+            )
+            return {"status": "success", "operation": op, "result": res, "summary": summary}
+        except ValueError as exc:
+            msg = str(exc)
+            await ws_manager.broadcast(
+                {
+                    "type": "AI_LOG",
+                    "payload": {
+                        "source": "SYSTEM",
+                        "text": msg,
+                        "activeSkill": None,
+                        "isProcessing": False,
+                    },
+                }
+            )
+            return {"status": "error", "summary": msg}
+        except Exception as exc:
+            await ws_manager.broadcast(
+                {
+                    "type": "AI_LOG",
+                    "payload": {
+                        "source": "SYSTEM",
+                        "text": f"Erro na operação '{op}': {exc}",
+                        "activeSkill": None,
+                        "isProcessing": False,
+                    },
+                }
+            )
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    # ------------------------------------------------------------------
+    # Prioridade 2: Engenharia de Timbre (apenas com menção explícita)
+    # ------------------------------------------------------------------
     target_slot = body.slot if body.slot is not None else bridge._active_slot
+    synthesized = _synthesize_tone_from_prompt(body.prompt, target_slot)
+
+    # Sem fallback destrutivo: nunca grava na Flash se o comando não for reconhecido!
+    if synthesized is None:
+        help_msg = (
+            "Comando não reconhecido — nenhuma alteração foi gravada na Zoom G1X Four. "
+            "Comandos disponíveis: apagar/limpar (ex.: 'apague os slots 10 ao 14'), "
+            "copiar (ex.: 'copie o slot 17 para o 12'), mover ('mova o slot 17 para o 20'), "
+            "trocar ('troque o slot 12 com o 17'), renomear ('renomeie o slot 17 para BLINK 182') "
+            "ou criar timbre (ex.: 'crie um timbre estilo Smashing Pumpkins Siamese Dream')."
+        )
+        await ws_manager.broadcast(
+            {
+                "type": "AI_LOG",
+                "payload": {
+                    "source": "AI",
+                    "text": help_msg,
+                    "activeSkill": None,
+                    "isProcessing": False,
+                },
+            }
+        )
+        return {"status": "unrecognized", "summary": help_msg}
 
     await ws_manager.broadcast(
         {
@@ -429,9 +666,7 @@ async def run_ai_prompt(body: AiPromptRequest) -> dict[str, Any]:
     )
 
     try:
-        config, summary, highlight_keys = _synthesize_tone_from_prompt(
-            body.prompt, target_slot
-        )
+        config, summary, highlight_keys = synthesized
         deploy_result = await _run_midi(bridge.deploy_patch, config, False)
         frontend_patch = _patch_config_to_frontend(config)
 

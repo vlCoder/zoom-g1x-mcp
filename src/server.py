@@ -93,6 +93,51 @@ def switch_slot(slot: int) -> str:
     )
 
 
+@mcp.tool()
+def clear_slots(slots: List[int]) -> str:
+    """Apaga/limpa um ou mais slots graváveis (10 a 59) gravando 'EMPTY     ' na Flash."""
+    try:
+        return json.dumps(bridge.clear_flash_slots(slots), indent=2)
+    except Exception as exc:
+        return json.dumps({"status": "error", "message": str(exc)}, indent=2)
+
+
+@mcp.tool()
+def copy_slot(source_slot: int, target_slots: List[int]) -> str:
+    """Copia o patch de source_slot (10 a 59) para um ou mais slots de destino via Flash 0x45."""
+    try:
+        return json.dumps(bridge.copy_flash_slot(source_slot, target_slots), indent=2)
+    except Exception as exc:
+        return json.dumps({"status": "error", "message": str(exc)}, indent=2)
+
+
+@mcp.tool()
+def move_slot(source_slot: int, target_slot: int) -> str:
+    """Move um patch de source_slot para target_slot (10 a 59), limpando o slot de origem."""
+    try:
+        return json.dumps(bridge.move_flash_slot(source_slot, target_slot), indent=2)
+    except Exception as exc:
+        return json.dumps({"status": "error", "message": str(exc)}, indent=2)
+
+
+@mcp.tool()
+def swap_slots(slot_a: int, slot_b: int) -> str:
+    """Troca o conteúdo de dois slots graváveis (10 a 59) entre si na memória Flash."""
+    try:
+        return json.dumps(bridge.swap_flash_slots(slot_a, slot_b), indent=2)
+    except Exception as exc:
+        return json.dumps({"status": "error", "message": str(exc)}, indent=2)
+
+
+@mcp.tool()
+def rename_slot(slot: int, new_name: str) -> str:
+    """Renomeia um patch existente no slot (10 a 59) com até 10 caracteres ASCII."""
+    try:
+        return json.dumps(bridge.rename_flash_slot(slot, new_name), indent=2)
+    except Exception as exc:
+        return json.dumps({"status": "error", "message": str(exc)}, indent=2)
+
+
 if __name__ == "__main__":
     # Roda o servidor MCP via transporte padrão stdio (usado pelo Antigravity)
     mcp.run(transport="stdio")

@@ -348,17 +348,128 @@ class ZoomMidiBridge:
         return None
 
     @staticmethod
+    def _validate_writable_slot(slot: int) -> None:
+        if 0 <= slot <= 9:
+            raise ValueError(
+                f"Slot {slot} é um slot de fábrica (0–9) protegido contra gravação. "
+                "Use slots graváveis da Zoom G1X Four (10 a 59)."
+            )
+        if not (10 <= slot <= 59):
+            raise ValueError(
+                f"Slot {slot} inválido: use a numeração real gravável do visor (10 a 59)."
+            )
+
+    @staticmethod
     def _slot_to_bank_loc(slot: int) -> tuple[int, int, int]:
         """
         Converte a numeração real do visor da G1X Four (10 a 59) para o índice interno
         (0 a 49), banco (0 a 4) e posição no banco (0 a 9).
         """
-        if not (10 <= slot <= 59):
-            raise ValueError(f"Slot {slot} inválido: use a numeração real do visor (10 a 59).")
+        ZoomMidiBridge._validate_writable_slot(slot)
         internal_index = slot - 10
         bank = internal_index // ZT2_BANK_SIZE
         loc = internal_index % ZT2_BANK_SIZE
         return internal_index, bank, loc
+
+    @staticmethod
+    def _normalize_patch_name(raw_name: str) -> str:
+        """Normaliza o nome do patch para exatamente 10 caracteres ASCII maiúsculos."""
+        cleaned = re.sub(r"[^A-Z0-9 _\-/.+#&!()']", "", raw_name.upper())
+        return cleaned[:10].ljust(10, " ")
+
+    def _build_flash_upload_packet(
+        self, slot: int, ptcf_bytes: bytes
+    ) -> tuple[list[int], int, int]:
+        """Monta o pacote SysEx 0x45 (886 bytes) com codificação 7-bit e CRC-32 invertido."""
+        _, bank, loc = self._slot_to_bank_loc(slot)
+        padded_ptcf = ptcf_bytes[:ZT2_PATCH_BUFFER_SIZE].ljust(ZT2_PATCH_BUFFER_SIZE, b"\x00")
+        encoded_payload = encode_7bit(padded_ptcf)
+        crc = (~zlib.crc32(padded_ptcf)) & 0xFFFFFFFF
+        crc_bytes = [(crc >> (7 * i)) & 0x7F for i in range(5)]
+        psize = ZT2_PATCH_BUFFER_SIZE
+
+        packet = (
+            ZOOM_SYSEX_HEADER
+            + [
+                0x45,
+                0x00,
+                0x00,
+                bank & 0x7F,
+                (bank >> 7) & 0x7F,
+                loc & 0x7F,
+                (loc >> 7) & 0x7F,
+                psize & 0x7F,
+                (psize >> 7) & 0x7F,
+            ]
+            + encoded_payload
+            + crc_bytes
+        )
+        return packet, bank, loc
+
+    def _write_raw_ptcf_to_slot(
+        self, slot: int, ptcf_bytes: bytes, select_after: bool = False
+    ) -> bool:
+        """Grava um buffer PTCF diretamente na memória Flash do slot via SysEx 0x45."""
+        self._validate_writable_slot(slot)
+        if not self.is_connected():
+            return False
+
+        flash_upload_packet, bank, loc = self._build_flash_upload_packet(slot, ptcf_bytes)
+        with self._editor_session() as port:
+            temp_loc = (loc + 1) % ZT2_BANK_SIZE
+            port.send(mido.Message("control_change", control=32, value=bank))
+            port.send(mido.Message("program_change", program=temp_loc))
+            time.sleep(0.1)
+
+            port.send(mido.Message("sysex", data=flash_upload_packet))
+            time.sleep(0.22)
+
+            if select_after or slot == self._active_slot:
+                port.send(mido.Message("control_change", control=32, value=bank))
+                port.send(mido.Message("program_change", program=loc))
+                time.sleep(0.1)
+                self._active_slot = slot
+        return True
+
+    def _read_raw_ptcf_from_slot(
+        self, slot: int, timeout: float = MIDI_READ_TIMEOUT_SEC
+    ) -> bytes | None:
+        """Lê o buffer binário PTCF bruto de um slot (0x29 se ativo, ou 0x46 da Flash)."""
+        self._validate_writable_slot(slot)
+        if not self.is_connected():
+            return None
+
+        _, bank, loc = self._slot_to_bank_loc(slot)
+        with self._editor_duplex_session() as (outport, inport):
+            if slot == self._active_slot:
+                while inport.poll() is not None:
+                    pass
+                outport.send(mido.Message("sysex", data=ZOOM_SYSEX_HEADER + [0x29]))
+                msg = self._wait_for_sysex(
+                    inport,
+                    lambda d: len(d) > 10 and d[3] == 0x28,
+                    timeout=timeout,
+                )
+                if msg is not None:
+                    return decode_7bit(list(msg.data)[4:])
+
+            while inport.poll() is not None:
+                pass
+            outport.send(
+                mido.Message(
+                    "sysex",
+                    data=ZOOM_SYSEX_HEADER
+                    + [0x46, 0x00, 0x00, bank & 0x7F, (bank >> 7) & 0x7F, loc & 0x7F, (loc >> 7) & 0x7F],
+                )
+            )
+            msg = self._wait_for_sysex(
+                inport,
+                lambda d: len(d) == 886 and d[3] == 0x45,
+                timeout=timeout,
+            )
+            if msg is not None:
+                return decode_7bit(list(msg.data)[12:881])
+        return None
 
     def switch_to_slot(self, slot: int) -> bool:
         """Envia Bank Select (CC 32) + Program Change para mudar o patch ativo no visor (10 a 59)."""
@@ -592,4 +703,128 @@ class ZoomMidiBridge:
             "midi_input": in_p,
             "active_slot": self._active_slot,
             "current_patch": current_patch,
+        }
+
+    def clear_flash_slots(self, slots: list[int]) -> dict[str, Any]:
+        """Grava patch vazio ('EMPTY     ', 0 efeitos) na Flash dos slots válidos (10..59)."""
+        if not slots:
+            raise ValueError("Informe ao menos um slot entre 10 e 59 para limpar.")
+        unique_slots = sorted(set(slots))
+        for s in unique_slots:
+            self._validate_writable_slot(s)
+
+        empty_patch = PatchConfig(slot=unique_slots[0], name="EMPTY     ", effects=[])
+        empty_ptcf = build_zptc_binary(empty_patch)
+
+        sent_any = False
+        for s in unique_slots:
+            if self._write_raw_ptcf_to_slot(s, empty_ptcf, select_after=False):
+                sent_any = True
+
+        return {
+            "status": "success",
+            "operation": "clear",
+            "cleared_slots": unique_slots,
+            "sent_to_hardware": sent_any,
+        }
+
+    def copy_flash_slot(self, source_slot: int, target_slots: list[int]) -> dict[str, Any]:
+        """Lê o patch de source_slot (0x29 se ativo, senão 0x46) e grava cópia exata via 0x45."""
+        self._validate_writable_slot(source_slot)
+        if not target_slots:
+            raise ValueError("Informe ao menos um slot de destino entre 10 e 59.")
+        unique_targets = [s for s in dict.fromkeys(target_slots) if s != source_slot]
+        for s in unique_targets:
+            self._validate_writable_slot(s)
+
+        raw_ptcf = self._read_raw_ptcf_from_slot(source_slot)
+        if raw_ptcf is None:
+            raise RuntimeError(
+                f"Não foi possível ler o slot {source_slot} da Zoom G1X Four (verifique a conexão USB-MIDI)."
+            )
+
+        patch_name = raw_ptcf[26:36].decode("ascii", errors="replace")
+        sent_any = False
+        for dst in unique_targets:
+            if self._write_raw_ptcf_to_slot(dst, raw_ptcf, select_after=False):
+                sent_any = True
+
+        return {
+            "status": "success",
+            "operation": "copy",
+            "source_slot": source_slot,
+            "target_slots": unique_targets,
+            "patch_name": patch_name.strip(),
+            "sent_to_hardware": sent_any,
+        }
+
+    def move_flash_slot(self, source_slot: int, target_slot: int) -> dict[str, Any]:
+        """Copia source_slot para target_slot e limpa source_slot ('EMPTY     ')."""
+        self._validate_writable_slot(source_slot)
+        self._validate_writable_slot(target_slot)
+        if source_slot == target_slot:
+            raise ValueError("Slot de origem e destino são iguais.")
+
+        copy_res = self.copy_flash_slot(source_slot, [target_slot])
+        self.clear_flash_slots([source_slot])
+        return {
+            "status": "success",
+            "operation": "move",
+            "source_slot": source_slot,
+            "target_slot": target_slot,
+            "patch_name": copy_res["patch_name"],
+            "sent_to_hardware": copy_res["sent_to_hardware"],
+        }
+
+    def swap_flash_slots(self, slot_a: int, slot_b: int) -> dict[str, Any]:
+        """Lê ambos os slots (10..59) e grava um no lugar do outro via 0x45."""
+        self._validate_writable_slot(slot_a)
+        self._validate_writable_slot(slot_b)
+        if slot_a == slot_b:
+            raise ValueError("Os dois slots para troca devem ser diferentes.")
+
+        raw_a = self._read_raw_ptcf_from_slot(slot_a)
+        raw_b = self._read_raw_ptcf_from_slot(slot_b)
+        if raw_a is None or raw_b is None:
+            raise RuntimeError(
+                f"Não foi possível ler os slots {slot_a} e {slot_b} da Zoom G1X Four."
+            )
+
+        name_a = raw_a[26:36].decode("ascii", errors="replace").strip()
+        name_b = raw_b[26:36].decode("ascii", errors="replace").strip()
+
+        ok_a = self._write_raw_ptcf_to_slot(slot_b, raw_a, select_after=False)
+        ok_b = self._write_raw_ptcf_to_slot(slot_a, raw_b, select_after=False)
+        return {
+            "status": "success",
+            "operation": "swap",
+            "slot_a": slot_a,
+            "slot_b": slot_b,
+            "name_a": name_a,
+            "name_b": name_b,
+            "sent_to_hardware": ok_a and ok_b,
+        }
+
+    def rename_flash_slot(self, slot: int, new_name: str) -> dict[str, Any]:
+        """Lê o slot, normaliza new_name (10 chars ASCII maiúsculos) e regrava via 0x45."""
+        self._validate_writable_slot(slot)
+        normalized = self._normalize_patch_name(new_name)
+        if not normalized.strip():
+            raise ValueError("Novo nome inválido: informe ao menos 1 caractere ASCII válido.")
+
+        raw_ptcf = self._read_raw_ptcf_from_slot(slot)
+        if raw_ptcf is None:
+            raise RuntimeError(
+                f"Não foi possível ler o slot {slot} da Zoom G1X Four para renomear."
+            )
+
+        updated = bytearray(raw_ptcf)
+        updated[26:36] = normalized.encode("ascii")
+        sent = self._write_raw_ptcf_to_slot(slot, bytes(updated), select_after=False)
+        return {
+            "status": "success",
+            "operation": "rename",
+            "slot": slot,
+            "new_name": normalized,
+            "sent_to_hardware": sent,
         }
