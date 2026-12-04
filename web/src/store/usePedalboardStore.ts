@@ -534,8 +534,13 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
           gateway.listPresets(),
           gateway.getPatch(targetSlot),
         ])
+        const syncedPresets = presets.map((preset) =>
+          preset.slotNumber === patch.slotNumber
+            ? { ...preset, name: patch.name }
+            : preset,
+        )
         set({
-          presets,
+          presets: syncedPresets,
           currentPatch: patch,
           lastTelemetryMsg: `${nextMockMode ? 'MOCK' : 'LIVE'} Slot ${patch.slotNumber} "${patch.name.trim()}"`,
         })

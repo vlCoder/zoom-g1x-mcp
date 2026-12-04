@@ -721,6 +721,14 @@ class ZoomMidiBridge:
             if self._write_raw_ptcf_to_slot(s, empty_ptcf, select_after=False):
                 sent_any = True
 
+        # Force refresh do visor LCD físico da Zoom G1X Four via Program Change
+        if sent_any:
+            refresh_slot = (
+                self._active_slot if self._active_slot in unique_slots else unique_slots[0]
+            )
+            self.switch_to_slot(refresh_slot)
+            self._active_slot = refresh_slot
+
         return {
             "status": "success",
             "operation": "clear",

@@ -68,6 +68,7 @@ def memory_bridge(tmp_path):
     with (
         patch.object(bridge, "_write_raw_ptcf_to_slot", side_effect=fake_write),
         patch.object(bridge, "_read_raw_ptcf_from_slot", side_effect=fake_read),
+        patch.object(bridge, "switch_to_slot", return_value=True),
         patch.object(bridge, "is_connected", return_value=True),
     ):
         yield bridge, flash_mem, writes
@@ -77,14 +78,21 @@ def test_clear_slots_single_and_range(memory_bridge):
     bridge, _mem, writes = memory_bridge
     uc = ClearSlotsUseCase(bridge)
 
-    res_single = uc.execute([28])
-    assert res_single["cleared_slots"] == [28]
-    assert writes[-1] == (28, "EMPTY     ", 0)
+    with patch.object(bridge, "switch_to_slot", return_value=True) as mock_switch:
+        res_single = uc.execute([28])
+        assert res_single["cleared_slots"] == [28]
+        assert writes[-1] == (28, "EMPTY     ", 0)
+        mock_switch.assert_called_with(28)
 
-    writes.clear()
-    res_range = uc.execute([10, 11, 12, 13, 14])
-    assert res_range["cleared_slots"] == [10, 11, 12, 13, 14]
-    assert writes == [(s, "EMPTY     ", 0) for s in range(10, 15)]
+        writes.clear()
+        mock_switch.reset_mock()
+        res_range = uc.execute([10, 11, 12, 13, 14])
+        assert res_range["cleared_slots"] == [10, 11, 12, 13, 14]
+        assert writes == [(s, "EMPTY     ", 0) for s in range(10, 15)]
+        # Confirma que nenhum byte de OCEAN AVE foi gravado e que Program Change foi disparado
+        for s in range(10, 15):
+            assert b"OCEAN AVE" not in _mem[s]
+        mock_switch.assert_called_once_with(10)
 
     with pytest.raises(ValueError, match="fábrica"):
         uc.execute([5])

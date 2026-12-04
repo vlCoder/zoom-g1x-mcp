@@ -44,6 +44,15 @@ async def run_ai_prompt(body: AiPromptRequest) -> dict[str, Any]:
         )
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    if route_res.operation == "clear" and route_res.status == "success":
+        for cleared_slot in route_res.affected_slots:
+            await ws_manager.broadcast(
+                {
+                    "type": "FLASH_SAVED",
+                    "payload": {"slotNumber": cleared_slot, "name": "EMPTY     "},
+                }
+            )
+
     if route_res.updated_patch is not None:
         await ws_manager.broadcast(
             {
