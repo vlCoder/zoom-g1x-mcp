@@ -104,6 +104,16 @@ No chat do Antigravity, invoque a skill `@guitar-tone-engineer` descrevendo o ti
 
 O agente consultará o catálogo, validará o orçamento de DSP, exportará o arquivo `.zptc` em `patches/` e gravará o timbre permanentemente na memória Flash da Zoom G1X Four.
 
+### Rodar o 16-Bit Studio (Backend FastAPI + Front-end Vite juntos)
+
+Com o ambiente virtual Python (`.venv`) e as dependências de `web/` instalados (`yarn --cwd web install`), basta executar um único comando na raiz do repositório:
+
+```powershell
+yarn --cwd web dev
+```
+
+Esse script usa `concurrently` para subir simultaneamente a API FastAPI/WebSocket (`http://localhost:8000`) e o estúdio visual 16-bit em Vite (`http://localhost:5173`).
+
 ---
 
 ## Roadmap & Próximos Passos
