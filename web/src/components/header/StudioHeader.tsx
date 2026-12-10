@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Download,
   HardDrive,
   HelpCircle,
   MonitorSmartphone,
+  Upload,
   UploadCloud,
   Usb,
 } from 'lucide-react'
@@ -64,8 +66,13 @@ export function StudioHeader() {
   const pushPendingPatchesToPedal = usePedalboardStore(
     (s) => s.pushPendingPatchesToPedal,
   )
+  const exportCurrentPatchZptc = usePedalboardStore(
+    (s) => s.exportCurrentPatchZptc,
+  )
+  const importPatchFromZptc = usePedalboardStore((s) => s.importPatchFromZptc)
   const toggleGatewayMode = usePedalboardStore((s) => s.toggleGatewayMode)
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [isEditingName, setIsEditingName] = useState(false)
   const [draftName, setDraftName] = useState('')
   const [isSaving, setIsSaving] = useState(false)
@@ -113,6 +120,14 @@ export function StudioHeader() {
     } finally {
       setIsSaving(false)
     }
+  }
+
+  const handleImportFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file) {
+      void importPatchFromZptc(file)
+    }
+    event.target.value = ''
   }
 
   return (
@@ -296,8 +311,38 @@ export function StudioHeader() {
           </div>
         </div>
 
-        {/* Direita: PUSH TO PEDAL (se LIVE + pendentes) + SAVE TO FLASH + WebSocket + [ ? ] */}
-        <div className="flex items-center gap-2">
+        {/* Direita: IMPORT/EXPORT .ZPTC + PUSH TO PEDAL + SAVE TO FLASH + [ ? ] */}
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zptc"
+            hidden
+            aria-label="Selecionar arquivo .zptc"
+            onChange={handleImportFileChange}
+          />
+
+          <button
+            type="button"
+            title="Importar arquivo .zptc para o slot atual (OFFLINE / PENDING SYNC)"
+            onClick={() => fileInputRef.current?.click()}
+            className="pixel-bevel bg-[#27272A] hover:bg-[#3F3F46] active:translate-y-[1px] px-2 py-2 font-pixel text-[8px] text-[#E4E4E7] cursor-pointer flex items-center gap-1 whitespace-nowrap"
+          >
+            <Upload className="w-3 h-3" />
+            IMPORT .ZPTC
+          </button>
+
+          <button
+            type="button"
+            disabled={!currentPatch}
+            title="Exportar patch atual como arquivo binário .zptc"
+            onClick={exportCurrentPatchZptc}
+            className="pixel-bevel bg-[#27272A] hover:bg-[#3F3F46] active:translate-y-[1px] disabled:opacity-50 px-2 py-2 font-pixel text-[8px] text-[#E4E4E7] cursor-pointer flex items-center gap-1 whitespace-nowrap"
+          >
+            <Download className="w-3 h-3" />
+            EXPORT .ZPTC
+          </button>
+
           {canPushToPedal && (
             <button
               type="button"

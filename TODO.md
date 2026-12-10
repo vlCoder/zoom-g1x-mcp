@@ -46,6 +46,6 @@ Checklist de entregas concluídas e próximas evoluções técnicas do projeto (
 ## [ ] Próximos Passos & Evoluções Pendentes
 
 - [ ] **Testes em Hardware Físico (CRUD de Slots):** Validar ao vivo na Zoom G1X Four os comandos de cópia (`copy_slot`), movimentação (`move_slot`), troca (`swap_slots`) e renomeação (`rename_slot`) via `AI MCP ASSISTANT` e MCP Tools.
-- [ ] **Importação & Exportação de Arquivos `.zptc`:** Permitir importar/exportar presets `.zptc` diretamente pela interface `16-Bit Studio` (`web/`) para backup e compartilhamento com a comunidade.
+- [x] **Importação & Exportação de Arquivos `.zptc`:** Codec binário `PTCF` puro em TypeScript (`web/src/domain/zptcCodec.ts`) com testes unitários (`zptcCodec.test.ts`), ações `exportCurrentPatchZptc()` / `importPatchFromZptc()` no store com staging `PENDING SYNC` e botões `IMPORT .ZPTC` / `EXPORT .ZPTC` no `StudioHeader` (100% funcional em modo `OFFLINE SIM`).
 - [ ] **Expansão do Catálogo & Receitas de Timbres:** Adicionar novos módulos `.ZD2` (ex.: `HALL`, `SPRING`, `FD_TWR`, `COMP`, `DIST_1`) com calibração EDTB real e novas receitas de bandas/estilos no `GenerateToneUseCase` e na skill `guitar-tone-engineer`.
 - [ ] **Fase 5 — Demo em Vídeo & Documentação:** Gravar vídeo curto mostrando o fluxo completo: *prompt em linguagem natural → knobs sincronizando em tempo real → riff na Epiphone Les Paul Special + Borne Strike 30*.

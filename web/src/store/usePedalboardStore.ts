@@ -2,6 +2,11 @@ import { create } from 'zustand'
 import type { Patch } from '../domain/entities/patch'
 import { clampSlotNumber, normalizePatchName } from '../domain/rules/chainRules'
 import {
+  parseZptcToPatch,
+  sanitizePatchFilename,
+  serializePatchToZptc,
+} from '../domain/zptcCodec'
+import {
   createPedalboardGateway,
   isDefaultMockMode,
 } from '../services/gatewayFactory'
@@ -51,6 +56,8 @@ export interface PedalboardState {
   togglePedalBypass: (slotIndex: number) => void
   saveCurrentPatchToFlash: () => Promise<void>
   pushPendingPatchesToPedal: () => Promise<void>
+  exportCurrentPatchZptc: () => void
+  importPatchFromZptc: (file: File) => Promise<void>
   submitAiPrompt: (prompt: string) => Promise<void>
   toggleGatewayMode: () => Promise<void>
 }
@@ -484,6 +491,77 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
         }))
       } finally {
         set({ isPushingPending: false })
+      }
+    },
+
+    exportCurrentPatchZptc: () => {
+      const { currentPatch } = get()
+      if (!currentPatch) {
+        return
+      }
+      const binary = serializePatchToZptc(currentPatch)
+      const filename = sanitizePatchFilename(currentPatch.name)
+
+      if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+        const blob = new Blob([binary.slice().buffer], {
+          type: 'application/octet-stream',
+        })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = filename
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+      }
+
+      set((state) => ({
+        aiLogs: [
+          ...state.aiLogs,
+          createLogEntry(
+            'SYSTEM',
+            `Patch exportado: ${filename} (${binary.length} bytes, Slot ${currentPatch.slotNumber}).`,
+          ),
+        ],
+        lastTelemetryMsg: `EXPORT .ZPTC "${filename}" (${binary.length}B)`,
+      }))
+    },
+
+    importPatchFromZptc: async (file: File) => {
+      const targetSlot = get().currentPatch?.slotNumber ?? DEFAULT_INITIAL_SLOT
+      try {
+        const buffer = await file.arrayBuffer()
+        const importedPatch = parseZptcToPatch(buffer, targetSlot)
+        const pendingSyncSlots = saveOfflinePatch(importedPatch)
+
+        set((state) => ({
+          currentPatch: importedPatch,
+          pendingSyncSlots,
+          presets: state.presets.map((preset) =>
+            preset.slotNumber === importedPatch.slotNumber
+              ? { ...preset, name: importedPatch.name }
+              : preset,
+          ),
+          aiLogs: [
+            ...state.aiLogs,
+            createLogEntry(
+              'SYSTEM',
+              `Patch importado de "${file.name}" no Slot ${importedPatch.slotNumber} ("${importedPatch.name.trim()}", ${importedPatch.effects.length} efeito(s)) — marcado como PENDING SYNC.`,
+            ),
+          ],
+          lastTelemetryMsg: `IMPORT .ZPTC Slot ${importedPatch.slotNumber} "${importedPatch.name.trim()}"`,
+        }))
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Falha ao ler arquivo .zptc.'
+        set((state) => ({
+          aiLogs: [
+            ...state.aiLogs,
+            createLogEntry('SYSTEM', `Erro ao importar "${file.name}": ${message}`),
+          ],
+          lastTelemetryMsg: `ERR .ZPTC // ${message}`,
+        }))
       }
     },
 
