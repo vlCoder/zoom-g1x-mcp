@@ -11,7 +11,7 @@
 
 Plataforma completa para controlar a pedaleira **Zoom G1X Four** via **Model Context Protocol (MCP)**, API **FastAPI/WebSocket** e interface visual **16-Bit Studio** em tempo real — com suporte a gravação permanente em Flash (`SysEx 0x45`), edição de parâmetros ao vivo (`SysEx 0x31`), codec binário `.zptc` puro e simulação offline completa.
 
-![Zoom G1X Four 16-Bit Studio](docs/images/studio-16bit-preview.png)
+![Zoom G1X Four 16-Bit Studio](docs/imgs/zoom-gx1-mpc.png)
 
 ---
 
