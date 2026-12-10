@@ -48,6 +48,13 @@ export type WsIncomingEvent =
         name: string
       }
     }
+  | {
+      type: 'SLOTS_MUTATED'
+      payload: {
+        patches: Patch[]
+        telemetryMsg: string
+      }
+    }
 
 export interface IPedalboardGateway {
   connect(onEvent: (event: WsIncomingEvent) => void): void

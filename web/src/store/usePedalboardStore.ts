@@ -240,6 +240,44 @@ export const usePedalboardStore = create<PedalboardState>((set, get) => {
         }))
         break
       }
+
+      case 'SLOTS_MUTATED': {
+        const { patches, telemetryMsg } = event.payload
+        const bySlot = new Map(patches.map((p) => [p.slotNumber, p]))
+        let pendingSyncSlots = get().pendingSyncSlots
+        if (get().isMockMode) {
+          for (const mutated of patches) {
+            pendingSyncSlots = saveOfflinePatch(mutated)
+          }
+        }
+
+        set((state) => {
+          const presetMap = new Map(
+            state.presets.map((preset) => [preset.slotNumber, preset]),
+          )
+          for (const mutated of patches) {
+            presetMap.set(mutated.slotNumber, {
+              slotNumber: mutated.slotNumber,
+              name: mutated.name,
+            })
+          }
+          const nextPresets = Array.from(presetMap.values()).sort(
+            (a, b) => a.slotNumber - b.slotNumber,
+          )
+          const nextCurrent =
+            state.currentPatch && bySlot.has(state.currentPatch.slotNumber)
+              ? bySlot.get(state.currentPatch.slotNumber)!
+              : state.currentPatch
+
+          return {
+            currentPatch: nextCurrent,
+            presets: nextPresets,
+            pendingSyncSlots,
+            lastTelemetryMsg: telemetryMsg,
+          }
+        })
+        break
+      }
     }
   }
 

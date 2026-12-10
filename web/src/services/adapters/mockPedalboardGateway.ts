@@ -1,5 +1,12 @@
 import type { EffectSlot, Patch } from '../../domain/entities/patch'
 import { normalizePatchName } from '../../domain/rules/chainRules'
+import {
+  isExplicitTonePrompt,
+  OFFLINE_HELP_MESSAGE,
+  parseSlotManagementIntent,
+  validateWritableSlots,
+  type SlotManagementIntent,
+} from '../../domain/rules/intentRouter'
 import type {
   IPedalboardGateway,
   PresetSummary,
@@ -288,6 +295,28 @@ export class MockPedalboardGateway implements IPedalboardGateway {
     if (activeSlot !== undefined) {
       this.activeSlot = activeSlot
     }
+
+    // Prioridade 1: CRUD de Slots (sem fallback destrutivo)
+    const slotIntent = parseSlotManagementIntent(prompt)
+    if (slotIntent !== null) {
+      this.handleSlotManagementIntent(slotIntent)
+      return
+    }
+
+    // Prioridade 2: Engenharia de Timbre (apenas com solicitação explícita)
+    if (!isExplicitTonePrompt(prompt)) {
+      this.emit({
+        type: 'AI_LOG',
+        payload: {
+          source: 'SYSTEM',
+          text: OFFLINE_HELP_MESSAGE,
+          activeSkill: null,
+          isProcessing: false,
+        },
+      })
+      return
+    }
+
     this.emit({
       type: 'AI_LOG',
       payload: {
@@ -376,6 +405,205 @@ export class MockPedalboardGateway implements IPedalboardGateway {
       })
     }, 450)
     this.timers.add(timer)
+  }
+
+  private getOrCreatePatch(slotNumber: number): Patch {
+    const existing = this.patches.get(slotNumber)
+    if (existing) {
+      return clonePatch(existing)
+    }
+    const emptyPatch: Patch = {
+      slotNumber,
+      name: normalizePatchName('EMPTY'),
+      effects: [],
+      isDirty: false,
+    }
+    this.patches.set(slotNumber, clonePatch(emptyPatch))
+    return emptyPatch
+  }
+
+  private handleSlotManagementIntent(intent: SlotManagementIntent): void {
+    try {
+      switch (intent.operation) {
+        case 'clear': {
+          validateWritableSlots(intent.slots)
+          const mutated: Patch[] = []
+          for (const slot of intent.slots) {
+            const cleared: Patch = {
+              slotNumber: slot,
+              name: normalizePatchName('EMPTY'),
+              effects: [],
+              isDirty: true,
+            }
+            this.patches.set(slot, clonePatch(cleared))
+            mutated.push(cleared)
+          }
+          const slotList = intent.slots.join(', ')
+          this.emit({
+            type: 'SLOTS_MUTATED',
+            payload: {
+              patches: mutated,
+              telemetryMsg: `OFFLINE CLEAR Slot(s) [${slotList}] -> EMPTY`,
+            },
+          })
+          this.emit({
+            type: 'AI_LOG',
+            payload: {
+              source: 'AI',
+              text: `Slot(s) [${slotList}] apagado(s) para "EMPTY" no modo OFFLINE SIM e marcado(s) como PENDING SYNC.`,
+              activeSkill: null,
+              isProcessing: false,
+            },
+          })
+          return
+        }
+
+        case 'copy': {
+          validateWritableSlots([intent.sourceSlot, ...intent.targetSlots])
+          const source = this.getOrCreatePatch(intent.sourceSlot)
+          const mutated: Patch[] = []
+          for (const target of intent.targetSlots) {
+            const copied: Patch = {
+              ...clonePatch(source),
+              slotNumber: target,
+              isDirty: true,
+            }
+            this.patches.set(target, clonePatch(copied))
+            mutated.push(copied)
+          }
+          const targetList = intent.targetSlots.join(', ')
+          this.emit({
+            type: 'SLOTS_MUTATED',
+            payload: {
+              patches: mutated,
+              telemetryMsg: `OFFLINE COPY Slot ${intent.sourceSlot} -> [${targetList}]`,
+            },
+          })
+          this.emit({
+            type: 'AI_LOG',
+            payload: {
+              source: 'AI',
+              text: `Slot ${intent.sourceSlot} ("${source.name.trim()}") copiado para slot(s) [${targetList}] (PENDING SYNC).`,
+              activeSkill: null,
+              isProcessing: false,
+            },
+          })
+          return
+        }
+
+        case 'move': {
+          validateWritableSlots([intent.sourceSlot, intent.targetSlot])
+          const source = this.getOrCreatePatch(intent.sourceSlot)
+          const moved: Patch = {
+            ...clonePatch(source),
+            slotNumber: intent.targetSlot,
+            isDirty: true,
+          }
+          const clearedSource: Patch = {
+            slotNumber: intent.sourceSlot,
+            name: normalizePatchName('EMPTY'),
+            effects: [],
+            isDirty: true,
+          }
+          this.patches.set(intent.targetSlot, clonePatch(moved))
+          this.patches.set(intent.sourceSlot, clonePatch(clearedSource))
+          this.emit({
+            type: 'SLOTS_MUTATED',
+            payload: {
+              patches: [moved, clearedSource],
+              telemetryMsg: `OFFLINE MOVE Slot ${intent.sourceSlot} -> ${intent.targetSlot}`,
+            },
+          })
+          this.emit({
+            type: 'AI_LOG',
+            payload: {
+              source: 'AI',
+              text: `Slot ${intent.sourceSlot} ("${source.name.trim()}") movido para o slot ${intent.targetSlot} (origem limpa e ambos em PENDING SYNC).`,
+              activeSkill: null,
+              isProcessing: false,
+            },
+          })
+          return
+        }
+
+        case 'swap': {
+          validateWritableSlots([intent.slotA, intent.slotB])
+          const patchA = this.getOrCreatePatch(intent.slotA)
+          const patchB = this.getOrCreatePatch(intent.slotB)
+          const nextA: Patch = {
+            ...clonePatch(patchB),
+            slotNumber: intent.slotA,
+            isDirty: true,
+          }
+          const nextB: Patch = {
+            ...clonePatch(patchA),
+            slotNumber: intent.slotB,
+            isDirty: true,
+          }
+          this.patches.set(intent.slotA, clonePatch(nextA))
+          this.patches.set(intent.slotB, clonePatch(nextB))
+          this.emit({
+            type: 'SLOTS_MUTATED',
+            payload: {
+              patches: [nextA, nextB],
+              telemetryMsg: `OFFLINE SWAP Slot ${intent.slotA} <-> ${intent.slotB}`,
+            },
+          })
+          this.emit({
+            type: 'AI_LOG',
+            payload: {
+              source: 'AI',
+              text: `Slots ${intent.slotA} ("${nextA.name.trim()}") e ${intent.slotB} ("${nextB.name.trim()}") trocados com sucesso (PENDING SYNC).`,
+              activeSkill: null,
+              isProcessing: false,
+            },
+          })
+          return
+        }
+
+        case 'rename': {
+          validateWritableSlots([intent.slot])
+          const existing = this.getOrCreatePatch(intent.slot)
+          const normalizedName = normalizePatchName(intent.newName)
+          const renamed: Patch = {
+            ...clonePatch(existing),
+            slotNumber: intent.slot,
+            name: normalizedName,
+            isDirty: true,
+          }
+          this.patches.set(intent.slot, clonePatch(renamed))
+          this.emit({
+            type: 'SLOTS_MUTATED',
+            payload: {
+              patches: [renamed],
+              telemetryMsg: `OFFLINE RENAME Slot ${intent.slot} -> "${normalizedName.trim()}"`,
+            },
+          })
+          this.emit({
+            type: 'AI_LOG',
+            payload: {
+              source: 'AI',
+              text: `Slot ${intent.slot} renomeado para "${normalizedName.trim()}" mantendo os ${renamed.effects.length} efeito(s) intactos (PENDING SYNC).`,
+              activeSkill: null,
+              isProcessing: false,
+            },
+          })
+          return
+        }
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Operação de slot inválida.'
+      this.emit({
+        type: 'AI_LOG',
+        payload: {
+          source: 'SYSTEM',
+          text: message,
+          activeSkill: null,
+          isProcessing: false,
+        },
+      })
+    }
   }
 
   private emit(event: WsIncomingEvent): void {
