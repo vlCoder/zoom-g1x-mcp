@@ -1,6 +1,43 @@
 # zoom-g1x-mcp
 
-Servidor **MCP (Model Context Protocol)** local em Python para criar, validar, exportar (`.zptc`) e gravar patches permanentemente na memória Flash da pedaleira **Zoom G1X Four** via USB-MIDI SysEx, integrado ao **Antigravity** e à skill de engenharia de áudio **`guitar-tone-engineer`**.
+![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-REST%20%2B%20WS-009688?logo=fastapi&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-Model%20Context%20Protocol-111827)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-45%20tests-6E9F18?logo=vitest&logoColor=white)
+![Pytest](https://img.shields.io/badge/Pytest-Backend-0A9EDC?logo=pytest&logoColor=white)
+
+Plataforma completa para controlar a pedaleira **Zoom G1X Four** via **Model Context Protocol (MCP)**, API **FastAPI/WebSocket** e interface visual **16-Bit Studio** em tempo real — com suporte a gravação permanente em Flash (`SysEx 0x45`), edição de parâmetros ao vivo (`SysEx 0x31`), codec binário `.zptc` puro e simulação offline completa.
+
+![Zoom G1X Four 16-Bit Studio](docs/images/studio-16bit-preview.png)
+
+---
+
+## Principais Funcionalidades
+
+### 16-Bit Studio Web UI (`web/`)
+- **Cabeçalho em 2 Decks (`StudioHeader`):** Top Deck dedicado a status de saúde da conexão, seletor de modo e ações (`IMPORT .ZPTC`, `EXPORT .ZPTC`, `PUSH TO PEDAL`, `SAVE TO FLASH`, `? Help`); Bottom Deck dedicado à navegação de slots e ao visor LCD verde fosforescente com nome editável (10 caracteres ASCII) e medidor segmentado de **DSP %**.
+- **Cadeia de Sinal Interativa (5 Slots):** Pedais com skins paramétricas 16-bit, **Rotary Knobs** (arraste vertical, `Shift+Drag` para ajuste fino, duplo clique para reset e scroll wheel), **Toggle Switches** automáticos para parâmetros binários (`0/1` como `BOOST`, `MODE`, `MIC`, `TAIL`) e botão de bypass individual.
+- **Modo `OFFLINE SIM` + Staging `PENDING SYNC`:** Permite editar timbres, executar CRUD de slots e importar `.zptc` sem a pedaleira conectada, salvando automaticamente em `localStorage`. Ao conectar a Zoom G1X Four em modo **`USB LIVE`**, o botão **`PUSH TO PEDAL`** grava toda a fila pendente na Flash via `SysEx 0x45`.
+
+### Importação & Exportação `.zptc`
+- **Codec Binário `PTCF` Puro em TypeScript (`web/src/domain/zptcCodec.ts`):** Serializa e faz parse do container oficial de 220 bytes da Zoom G1X Four (`PTCF`, `TXJ1`, `TXE1`, `EDTB` bit-packed de 192 bits por slot e `PPRM`), byte-compatível com `src/midi_bridge.py`.
+- **Integridade & Checksum:** Validação defensiva de cabeçalho/tamanho/EDTB, cálculo de **CRC-32 invertido** e checksum de 5 bytes 7-bit little-endian para backup e compartilhamento de presets.
+
+### Gerenciador Completo de Slots (CRUD via Linguagem Natural & MCP)
+Paridade funcional entre o backend (`src/application/intent_router.py`) e o modo `OFFLINE SIM` (`web/src/domain/rules/intentRouter.ts`) nos slots graváveis **`10..59`**, com bloqueio explícito dos slots de fábrica **`0..9`**:
+- **Apagar / Limpar (`clear`):** `"apague o slot 28"`, `"limpe os slots 10 ao 14"`, `"zerar 12-15"` → grava `EMPTY     ` com 0 efeitos.
+- **Copiar / Clonar (`copy`):** `"copie o slot 17 para o slot 12"`, `"grave o que está no slot 17 no slot 10 e 11"`.
+- **Mover (`move`):** `"mova o slot 17 para o slot 20"` → clona para o destino e limpa a origem.
+- **Trocar (`swap`):** `"troque o slot 12 com o 17"` → permuta o conteúdo dos dois slots.
+- **Renomear (`rename`):** `"renomeie o slot 17 para BLINK 182"` → normaliza para 10 caracteres ASCII maiúsculos mantendo a cadeia de efeitos intacta.
+- **Sem fallback destrutivo:** Prompts não reconhecidos nunca sobrescrevem o slot ativo — retornam orientação clara dos comandos disponíveis.
+- **Refresh Físico do LCD:** Após cada gravação em Flash (`0x45`), envia `Program Change` para atualizar imediatamente o visor LCD físico da Zoom G1X Four.
+
+### Engenharia de Timbres com IA (`guitar-tone-engineer`)
+- Chat **AI MCP Assistant** integrado ao backend (`POST /api/ai/prompt`) e à skill `.antigravity/skills/guitar-tone-engineer/SKILL.md`, aplicando receitas de estúdio com *gain staging* seguro (`VOL`/`Level` em *unity gain* e DSP ≤ 100%) e atualização ao vivo via `SysEx 0x31` (RAM) e `0x45` (Flash).
 
 ---
 
@@ -11,54 +48,51 @@ zoom-g1x-mcp/
 ├── .antigravity/
 │   └── skills/
 │       └── guitar-tone-engineer/
-│           └── SKILL.md           # Diretrizes de engenharia de som (setup, receitas e fluxo)
-├── src/
-│   ├── server.py                  # Servidor MCP (MCPServer / FastMCP) via stdio
-│   ├── catalog.py                 # Catálogo de efeitos com zoom_id reais (Firmware 2.00) e DSP
-│   ├── validator.py               # Validação Pydantic (slots 10–59, limites de knobs e DSP ≤ 100%)
-│   ├── midi_bridge.py             # Compilador binário PTCF (.zptc) e ponte USB-MIDI SysEx ZT2
-│   └── test_midi.py               # Script de diagnóstico USB-MIDI (Identity Request)
-├── patches/                       # Patches .zptc exportados localmente
-├── mcp_config.example.json        # Modelo de registro do servidor MCP no Antigravity
-├── requirements.txt               # Dependências Python do projeto
-└── README.md
+│           └── SKILL.md                   # Diretrizes e receitas de engenharia de timbre
+├── src/                                   # Backend Python (Clean Architecture + MCP + FastAPI)
+│   ├── application/
+│   │   ├── intent_router.py               # Roteador de intenções (CRUD > Timbre > Help sem fallback destrutivo)
+│   │   └── use_cases/                     # Casos de uso puros reutilizados pela API REST e MCP
+│   │       ├── clear_slots.py
+│   │       ├── copy_slot.py
+│   │       ├── move_slot.py
+│   │       ├── swap_slots.py
+│   │       ├── rename_slot.py
+│   │       ├── update_live_param.py
+│   │       └── generate_tone.py
+│   ├── api/
+│   │   ├── app.py                         # Aplicação FastAPI + CORS + WebSocket /ws
+│   │   ├── dependencies.py                # Injeção de dependências (bridge, router, ws manager)
+│   │   ├── routes/                        # status_routes.py, patch_routes.py, ai_routes.py
+│   │   └── ws/connection_manager.py       # Broadcast de eventos em tempo real
+│   ├── server.py                          # Servidor MCP local via stdio (MCPServer / FastMCP)
+│   ├── midi_bridge.py                     # Compilador PTCF (.zptc) e ponte USB-MIDI SysEx ZT2
+│   ├── catalog.py                         # Catálogo calibrado (Firmware 2.00, índices EDTB e DSP)
+│   ├── validator.py                       # Validação Pydantic (slots 10..59, limites e unity gain)
+│   └── test_midi.py                       # Diagnóstico USB-MIDI (Identity Request)
+├── web/                                   # Front-end 16-Bit Studio (React 19 + TypeScript + Vite)
+│   └── src/
+│       ├── domain/                        # Regras puras (entidades, DSP, cadeia, intentRouter, zptcCodec, skins)
+│       ├── services/                      # Porta IPedalboardGateway, Live/Mock adapters, offlinePatchStorage
+│       ├── store/                         # Estado global Zustand (usePedalboardStore) + staging PENDING SYNC
+│       └── components/                    # StudioHeader (2 decks), SignalChain, PedalChassis, RotaryKnob,
+│                                          # ToggleSwitch, AiMcpAssistant, StudioHelpModal, TelemetryFooter
+├── patches/                               # Arquivos .zptc exportados localmente
+├── mcp_config.example.json                # Modelo de registro do servidor MCP
+├── requirements.txt                       # Dependências Python
+└── TODO.md                                # Roadmap e histórico de entregas
 ```
 
-### Como os componentes trabalham juntos
-
-1. **Servidor MCP ([src/server.py](src/server.py))**
-   - Construído sobre o SDK oficial Python do MCP (`MCPServer` no `mcp 2.x`, com fallback para `FastMCP` no `mcp 1.x`), rodando em transporte `stdio`.
-   - Expõe recursos (`zoom://catalog/effects`, `zoom://hardware/status`) e ferramentas (`apply_patch`, `switch_slot`) diretamente para o agente.
-
-2. **Validação & Catálogo ([src/catalog.py](src/catalog.py), [src/validator.py](src/validator.py))**
-   - Mapeia os IDs reais do firmware 2.00 da Zoom G1X Four (`ZNR`, `TS_DRIVE`, `MS_800`, `RECTI_ORG`, `MS4X12`, `CHORUS`), os limites exatos de cada parâmetro e o orçamento de DSP (máximo de 5 blocos e 100% de DSP).
-   - Utiliza a numeração real do visor LCD da pedaleira (**slots `10` a `59`**), convertida internamente para índice `0–49` (`bank = (slot - 10) // 10`, `loc = (slot - 10) % 10`).
-
-3. **Protocolo Binário PTCF & SysEx ZT2 ([src/midi_bridge.py](src/midi_bridge.py))**
-   - Compila o patch para o container oficial **PTCF** (`.zptc`) da família Zoom ZT2 (`PTCF`, `TXJ1`, `TXE1`, `EDTB` bit-packed em 24 bytes por slot e `PPRM`).
-   - Envia e persiste o patch diretamente na memória Flash do slot alvo via **SysEx `0x45`** (protocolo equivalente ao `zoomzt2.py -P`), com codificação 7-bit sobre o buffer de 760 bytes e trailer de 5 bytes de **CRC-32 invertido**.
-   - Toda comunicação MIDI roda dentro de `_editor_session()` (`try...finally`), garantindo o envio de **`0x51`** (saída do Editor Mode) e o fechamento seguro das portas `mido` mesmo em caso de erro.
-
-4. **Skill `guitar-tone-engineer` ([.antigravity/skills/guitar-tone-engineer/SKILL.md](.antigravity/skills/guitar-tone-engineer/SKILL.md))**
-   - Ensina o agente a aplicar receitas de estúdio (noise gate `ZNR`, *clean boost* com `TS_DRIVE`, EQ ajustada para falante de 8" e simulação de caixa `MS4X12`) antes de acionar `apply_patch`.
-
 ---
 
-## Requisitos
+## Como Executar
 
-### Hardware
-- Pedaleira **Zoom G1X Four** (firmware 2.00) conectada via cabo USB de dados.
+### Pré-requisitos
+- **Python 3.12+**
+- **Node.js 20+** e **Yarn**
+- **Zoom G1X Four** (firmware 2.00) conectada via cabo USB de dados *(opcional — necessária apenas para o modo `USB LIVE`; o modo `OFFLINE SIM` funciona 100% no navegador)*.
 
-### Software
-- **Windows** (10/11) com driver USB-MIDI padrão (plug-and-play — a pedaleira aparece como `ZOOM G Series`).
-- **Python 3.11+**
-- **Antigravity** (para uso via MCP e skill `@guitar-tone-engineer`).
-
----
-
-## Instalação e Configuração
-
-### 1. Criar ambiente virtual e instalar dependências
+### 1. Instalar dependências Python (`.venv`)
 
 ```powershell
 python -m venv .venv
@@ -66,15 +100,24 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Testar a comunicação USB-MIDI (opcional)
+### 2. Instalar dependências do Front-end (`web/`)
 
 ```powershell
-.\.venv\Scripts\python.exe src\test_midi.py
+yarn --cwd web install
 ```
 
-### 3. Registrar o servidor MCP no Antigravity
+### 3. Comandos Principais
 
-Copie a configuração de [mcp_config.example.json](mcp_config.example.json) para o seu arquivo global `~/.gemini/config/mcp_config.json`, substituindo `<CAMINHO_DO_PROJETO>` pelo caminho absoluto onde você clonou este repositório (usando barras invertidas escapadas `\\` no Windows):
+| Comando | Descrição |
+| :--- | :--- |
+| `yarn --cwd web dev` | Sobe **FastAPI/WebSocket (`:8000`) + Vite (`:5173`)** juntos via `concurrently` (ideal para `USB LIVE`). |
+| `yarn --cwd web dev:web` | Sobe apenas o front-end Vite (`:5173`) para uso em modo **`OFFLINE SIM`**. |
+| `yarn --cwd web dev:api` | Sobe apenas o backend FastAPI (`:8000`). |
+| `yarn --cwd web commands` | Lista rápida de todos os scripts disponíveis no `web/package.json`. |
+
+### 4. Registrar o Servidor MCP Local (`src/server.py`)
+
+Copie o modelo de [mcp_config.example.json](mcp_config.example.json) para a configuração MCP do seu cliente/IDE (ex.: `~/.gemini/config/mcp_config.json`), substituindo `<CAMINHO_DO_PROJETO>` pelo caminho absoluto do repositório:
 
 ```json
 {
@@ -92,45 +135,24 @@ Copie a configuração de [mcp_config.example.json](mcp_config.example.json) par
 }
 ```
 
-Depois, recarregue os servidores MCP no Antigravity em **Additional Options (...) > MCP Servers**.
-
 ---
 
-## Como Usar
+## Testes & Qualidade
 
-No chat do Antigravity, invoque a skill `@guitar-tone-engineer` descrevendo o timbre desejado e o slot do visor (`10` a `59`; por padrão, `50` a `59` para testes seguros):
-
-> *"Usando @guitar-tone-engineer, cria um timbre estilo Ocean Avenue do Yellowcard em Drop D no slot 17."*
-
-O agente consultará o catálogo, validará o orçamento de DSP, exportará o arquivo `.zptc` em `patches/` e gravará o timbre permanentemente na memória Flash da Zoom G1X Four.
-
-### Rodar o 16-Bit Studio (Backend FastAPI + Front-end Vite juntos)
-
-Com o ambiente virtual Python (`.venv`) e as dependências de `web/` instalados (`yarn --cwd web install`), basta executar um único comando na raiz do repositório:
-
+### Backend (Python / Pytest)
 ```powershell
-yarn --cwd web dev
+.\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Esse script usa `concurrently` para subir simultaneamente a API FastAPI/WebSocket (`http://localhost:8000`) e o estúdio visual 16-bit em Vite (`http://localhost:5173`).
+### Front-end (Vitest, Oxlint & Build)
+```powershell
+yarn --cwd web test
+yarn --cwd web lint
+yarn --cwd web build
+```
 
 ---
 
-## Roadmap & Próximos Passos
+## Roadmap
 
-As próximas etapas técnicas (calibração de índices EDTB via dump `0x29`, padronização de *gain staging*, front-end visual em `web/` e gravação da demo) estão acompanhadas em [TODO.md](TODO.md).
-
----
-
-## Créditos & Engenharia Reversa Open-Source
-
-Este projeto só foi possível graças ao trabalho de engenharia reversa da comunidade open-source em torno dos pedais Zoom — em especial ao projeto **[zoom-zt2](https://github.com/mungewell/zoom-zt2)**, criado em Python por **Simon Wood (`mungewell`)** e mantido com contribuições da comunidade.
-
-Toda a base técnica de comunicação com a família **Zoom ZT2** implementada em [src/midi_bridge.py](src/midi_bridge.py) foi inspirada e validada a partir dessa documentação e código open-source, incluindo:
-
-- A estrutura do container binário **PTCF** (`.zptc`) e seus blocos (`TXJ1`, `TXE1`, `EDTB`, `PPRM`);
-- O empacotamento **EDTB de 192 bits** (24 bytes little-endian por slot) para estado, ID do efeito e parâmetros dos knobs;
-- A **codificação 7-bit** sobre o buffer de 760 bytes para transporte seguro via MIDI SysEx;
-- O protocolo **SysEx `0x45`** de gravação permanente na memória Flash com trailer de 5 bytes de **CRC-32 invertido** (equivalente ao `zoomzt2.py -P`).
-
-Nosso agradecimento a Simon Wood (`mungewell`) e a todos os contribuidores do [mungewell/zoom-zt2](https://github.com/mungewell/zoom-zt2) por documentarem e compartilharem esse conhecimento com a comunidade.
+Consulte [TODO.md](TODO.md) para o histórico detalhado de entregas concluídas e as próximas evoluções planejadas (testes de CRUD em hardware físico, expansão de módulos `.ZD2` e demo em vídeo).
