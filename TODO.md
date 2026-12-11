@@ -45,7 +45,7 @@ Checklist de entregas concluídas e próximas evoluções técnicas do projeto (
 
 ## [ ] Próximos Passos & Evoluções Pendentes
 
-- [ ] **Testes em Hardware Físico (CRUD de Slots):** Validar ao vivo na Zoom G1X Four os comandos de cópia (`copy_slot`), movimentação (`move_slot`), troca (`swap_slots`) e renomeação (`rename_slot`) via `AI MCP ASSISTANT` e MCP Tools.
+- [x] **Testes em Hardware Físico (CRUD de Slots):** Validado ao vivo na Zoom G1X Four (Firmware 2.00, slots `58` e `59`) o fluxo completo: handshake USB-MIDI, `generate_tone` (`FOO FIGHT`), `copy_slot`, `rename_slot` (`SMOKE QA`), `swap_slots` (com isolamento de snapshot `2d4ebf5`) e `clear_slots` (`EMPTY     `).
 - [x] **Paridade Offline de CRUD de Slots (`OFFLINE SIM`):** Roteador de intenções puro (`web/src/domain/rules/intentRouter.ts`) + `MockPedalboardGateway` suportando `clear`, `copy`, `move`, `swap` e `rename` (slots `10..59`, bloqueio `0..9`, sem fallback destrutivo) com persistência automática em `PENDING SYNC`.
 - [x] **Importação & Exportação de Arquivos `.zptc`:** Codec binário `PTCF` puro em TypeScript (`web/src/domain/zptcCodec.ts`) com testes unitários (`zptcCodec.test.ts`), ações `exportCurrentPatchZptc()` / `importPatchFromZptc()` no store com staging `PENDING SYNC` e botões `IMPORT .ZPTC` / `EXPORT .ZPTC` no `StudioHeader` (100% funcional em modo `OFFLINE SIM`).
 - [ ] **Expansão do Catálogo & Receitas de Timbres:** Adicionar novos módulos `.ZD2` (ex.: `HALL`, `SPRING`, `FD_TWR`, `COMP`, `DIST_1`) com calibração EDTB real e novas receitas de bandas/estilos no `GenerateToneUseCase` e na skill `guitar-tone-engineer`.
