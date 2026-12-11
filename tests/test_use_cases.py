@@ -128,6 +128,35 @@ def test_swap_slots_use_case(memory_bridge):
     assert writes == [(17, "BLINK 182 ", 2), (12, "OCEAN AVE ", 2)]
 
 
+def test_swap_slots_filled_and_empty_roundtrip(memory_bridge):
+    """Regressão: permutar slot preenchido (TESTE QA) com slot EMPTY e vice-versa."""
+    bridge, flash_mem, writes = memory_bridge
+    flash_mem[10] = _make_raw_patch(10, "TESTE QA  ", with_effects=True)
+    flash_mem[11] = _make_raw_patch(11, "EMPTY     ", with_effects=False)
+    uc = SwapSlotsUseCase(bridge)
+
+    # 1) Preenchido (10) <-> Vazio (11)
+    res_1 = uc.execute(10, 11)
+    assert res_1["name_a"] == "TESTE QA"
+    assert res_1["name_b"] == "EMPTY"
+    assert writes == [(11, "TESTE QA  ", 2), (10, "EMPTY     ", 0)]
+    assert parse_ptcf_binary(flash_mem[10], 10)["name"] == "EMPTY     "
+    assert len(parse_ptcf_binary(flash_mem[10], 10)["effects"]) == 0
+    assert parse_ptcf_binary(flash_mem[11], 11)["name"] == "TESTE QA  "
+    assert len(parse_ptcf_binary(flash_mem[11], 11)["effects"]) == 2
+
+    # 2) Vice-versa: Vazio (10) <-> Preenchido (11)
+    writes.clear()
+    res_2 = uc.execute(10, 11)
+    assert res_2["name_a"] == "EMPTY"
+    assert res_2["name_b"] == "TESTE QA"
+    assert writes == [(11, "EMPTY     ", 0), (10, "TESTE QA  ", 2)]
+    assert parse_ptcf_binary(flash_mem[10], 10)["name"] == "TESTE QA  "
+    assert len(parse_ptcf_binary(flash_mem[10], 10)["effects"]) == 2
+    assert parse_ptcf_binary(flash_mem[11], 11)["name"] == "EMPTY     "
+    assert len(parse_ptcf_binary(flash_mem[11], 11)["effects"]) == 0
+
+
 def test_rename_slot_use_case(memory_bridge):
     bridge, _mem, writes = memory_bridge
     uc = RenameSlotUseCase(bridge)

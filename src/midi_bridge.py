@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import copy
 import os
 import re
 import struct
@@ -434,25 +435,13 @@ class ZoomMidiBridge:
     def _read_raw_ptcf_from_slot(
         self, slot: int, timeout: float = MIDI_READ_TIMEOUT_SEC
     ) -> bytes | None:
-        """Lê o buffer binário PTCF bruto de um slot (0x29 se ativo, ou 0x46 da Flash)."""
+        """Lê o buffer binário PTCF bruto diretamente da memória Flash do slot via SysEx 0x46."""
         self._validate_writable_slot(slot)
         if not self.is_connected():
             return None
 
         _, bank, loc = self._slot_to_bank_loc(slot)
         with self._editor_duplex_session() as (outport, inport):
-            if slot == self._active_slot:
-                while inport.poll() is not None:
-                    pass
-                outport.send(mido.Message("sysex", data=ZOOM_SYSEX_HEADER + [0x29]))
-                msg = self._wait_for_sysex(
-                    inport,
-                    lambda d: len(d) > 10 and d[3] == 0x28,
-                    timeout=timeout,
-                )
-                if msg is not None:
-                    return decode_7bit(list(msg.data)[4:])
-
             while inport.poll() is not None:
                 pass
             outport.send(
@@ -798,11 +787,17 @@ class ZoomMidiBridge:
                 f"Não foi possível ler os slots {slot_a} e {slot_b} da Zoom G1X Four."
             )
 
-        name_a = raw_a[26:36].decode("ascii", errors="replace").strip()
-        name_b = raw_b[26:36].decode("ascii", errors="replace").strip()
+        # Isola snapshots profundos antes de qualquer gravação em Flash (0x45)
+        snapshot_a = bytes(copy.deepcopy(raw_a))
+        snapshot_b = bytes(copy.deepcopy(raw_b))
 
-        ok_a = self._write_raw_ptcf_to_slot(slot_b, raw_a, select_after=False)
-        ok_b = self._write_raw_ptcf_to_slot(slot_a, raw_b, select_after=False)
+        name_a = snapshot_a[26:36].decode("ascii", errors="replace").strip()
+        name_b = snapshot_b[26:36].decode("ascii", errors="replace").strip()
+
+        ok_a = self._write_raw_ptcf_to_slot(slot_b, snapshot_a, select_after=False)
+        ok_b = self._write_raw_ptcf_to_slot(slot_a, snapshot_b, select_after=False)
+        if ok_a and ok_b and self._active_slot in (slot_a, slot_b):
+            self.switch_to_slot(self._active_slot)
         return {
             "status": "success",
             "operation": "swap",
