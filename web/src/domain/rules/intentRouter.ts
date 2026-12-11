@@ -134,7 +134,149 @@ export function parseSlotManagementIntent(prompt: string): SlotManagementIntent 
  * (band, song, or guitar effect/parameter adjustment). Prevents destructive fallback.
  */
 export function isExplicitTonePrompt(prompt: string): boolean {
-  return /\b(siamese|pumpkins|muff|blink|yellowcard|ocean|nirvana|metallica|oasis|deftones|pearl|samiam|timbre|tone|ganho|gain|fuzz|drive|overdrive|distortion|distorção|distorcao|delay|chorus|reverb|clean|limpo|solo|riff|amp|pedal|knob|grave|agudo|médio|medio)\b/i.test(
+  return /\b(foo|fighters|monkey|wrench|everlong|siamese|pumpkins|muff|blink|yellowcard|ocean|nirvana|metallica|oasis|deftones|pearl|samiam|grunge|punk|metal|hardcore|rock|indie|shoegaze|90s|estilo|banda|música|musica|timbre|tone|ganho|gain|fuzz|drive|overdrive|distortion|distorção|distorcao|delay|chorus|reverb|clean|limpo|solo|riff|amp|pedal|knob|grave|agudo|médio|medio)\b/i.test(
     prompt,
   )
+}
+
+const NAME_STOPWORDS = new Set([
+  'crie',
+  'criar',
+  'faca',
+  'faz',
+  'gera',
+  'gerar',
+  'gere',
+  'monte',
+  'montar',
+  'quero',
+  'um',
+  'uma',
+  'o',
+  'a',
+  'os',
+  'as',
+  'de',
+  'do',
+  'da',
+  'dos',
+  'das',
+  'no',
+  'na',
+  'nos',
+  'nas',
+  'para',
+  'pro',
+  'pra',
+  'em',
+  'com',
+  'por',
+  'ao',
+  'igual',
+  'estilo',
+  'tipo',
+  'parecido',
+  'inspirado',
+  'timbre',
+  'tone',
+  'som',
+  'patch',
+  'preset',
+  'guitarra',
+  'musica',
+  'song',
+  'faixa',
+  'album',
+  'disco',
+  'banda',
+  'artista',
+  'slot',
+  'novo',
+  'nova',
+])
+
+export type OfflineToneArchetype =
+  | 'FOO_FIGHTERS'
+  | 'SIAMESE_FUZZ'
+  | 'CLEAN_INDIE'
+  | 'HIGH_GAIN_METAL'
+  | 'PUNK_RECTI'
+  | 'ALT_ROCK_MS800'
+
+/**
+ * Derives a clean 10-character uppercase ASCII patch name from the artist/song in the prompt.
+ */
+export function derivePatchNameFromPrompt(
+  prompt: string,
+  fallback = 'CUSTOM TNE',
+): string {
+  const ascii = prompt
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]/g, ' ')
+  const tokens = ascii.match(/[A-Za-z0-9]+/g) ?? []
+  const meaningful = tokens
+    .filter((tok) => !NAME_STOPWORDS.has(tok.toLowerCase()) && !/^\d+$/.test(tok))
+    .map((tok) => tok.toUpperCase())
+  const base = meaningful.length > 0 ? meaningful.join(' ') : fallback
+  return base.slice(0, 10).padEnd(10, ' ')
+}
+
+/**
+ * Classifies an explicit tone prompt into a calibrated Zoom G1X Four archetype
+ * (never silently falling back to OCEAN AVE for unrelated bands).
+ */
+export function classifyToneArchetype(prompt: string): {
+  archetype: OfflineToneArchetype
+  patchName: string
+} {
+  const lower = prompt.toLowerCase()
+
+  if (
+    /foo\s*fighters|monkey\s*wrench|colour\s+and\s+the\s+shape|everlong|dave\s+grohl/.test(
+      lower,
+    )
+  ) {
+    return {
+      archetype: 'FOO_FIGHTERS',
+      patchName: /monkey\s*wrench/.test(lower) ? 'MONKEY WRN' : 'FOO FIGHT ',
+    }
+  }
+
+  if (/siamese|pumpkins|muff|fuzz|shoegaze/.test(lower)) {
+    return {
+      archetype: 'SIAMESE_FUZZ',
+      patchName: /siamese|pumpkins/.test(lower)
+        ? 'SIAMESE DR'
+        : derivePatchNameFromPrompt(prompt, 'FUZZ 90S  '),
+    }
+  }
+
+  if (/\b(clean|limpo|dedilhado|arpejo|indie)\b/.test(lower)) {
+    return {
+      archetype: 'CLEAN_INDIE',
+      patchName: derivePatchNameFromPrompt(prompt, 'CLEAN 90S '),
+    }
+  }
+
+  if (/\b(metal|hardcore|heavy|pesado|deftones|linkin|drop\s*c)\b/.test(lower)) {
+    return {
+      archetype: 'HIGH_GAIN_METAL',
+      patchName: derivePatchNameFromPrompt(prompt, 'HI GAIN   '),
+    }
+  }
+
+  if (/\b(punk|yellowcard|ocean\s*ave|blink|paramore)\b/.test(lower)) {
+    return {
+      archetype: 'PUNK_RECTI',
+      patchName: /yellowcard|ocean\s*ave/.test(lower)
+        ? 'OCEAN AVE '
+        : derivePatchNameFromPrompt(prompt, 'PUNK DRV  '),
+    }
+  }
+
+  return {
+    archetype: 'ALT_ROCK_MS800',
+    patchName: derivePatchNameFromPrompt(prompt, 'ALT ROCK  '),
+  }
 }

@@ -191,6 +191,33 @@ def test_intent_router_crud_and_no_destructive_fallback(memory_bridge):
     assert len(writes) == 0
 
 
+def test_generate_tone_foo_fighters_and_unlisted_bands(memory_bridge):
+    bridge, _mem, _writes = memory_bridge
+    router = IntentRouter(bridge)
+
+    # 1) Receita dedicada Foo Fighters / Monkey Wrench
+    res_foo = router.route(
+        "crie um timbre igual ao do Foo Fighters na música Monkey Wrench",
+        active_slot=50,
+    )
+    assert res_foo.status == "success"
+    assert res_foo.operation == "generate_tone"
+    assert res_foo.updated_patch is not None
+    assert res_foo.updated_patch["name"] == "MONKEY WRN"
+    effect_ids = [e["effectId"] for e in res_foo.updated_patch["effects"]]
+    assert effect_ids == ["ZNR", "TS_DRIVE", "RECTI_ORG", "MS4X12"]
+
+    # 2) Banda inédita NÃO deve cair em OCEAN AVE
+    res_custom = router.route(
+        "crie um timbre estilo Arctic Monkeys indie rock",
+        active_slot=51,
+    )
+    assert res_custom.status == "success"
+    assert res_custom.updated_patch is not None
+    assert res_custom.updated_patch["name"] != "OCEAN AVE "
+    assert "ARCTIC" in res_custom.updated_patch["name"]
+
+
 def test_src_api_entrypoint_compatibility():
     from src.api import app
 

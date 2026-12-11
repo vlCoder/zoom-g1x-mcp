@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  classifyToneArchetype,
+  derivePatchNameFromPrompt,
   extractSlotNumbers,
   OFFLINE_HELP_MESSAGE,
   parseSlotManagementIntent,
@@ -51,6 +53,22 @@ describe('intentRouter (domain parser)', () => {
     expect(() => validateWritableSlots([0, 5])).toThrow(/0..9/i)
     expect(() => validateWritableSlots([60])).toThrow(/10 a 59/i)
     expect(() => validateWritableSlots([10, 17, 59])).not.toThrow()
+  })
+
+  it('classifies Foo Fighters Monkey Wrench and synthesizes custom names for unlisted bands', () => {
+    expect(
+      classifyToneArchetype(
+        'crie um timbre igual ao do Foo Fighters na música Monkey Wrench',
+      ),
+    ).toEqual({
+      archetype: 'FOO_FIGHTERS',
+      patchName: 'MONKEY WRN',
+    })
+
+    const unlisted = classifyToneArchetype('crie um timbre estilo Queens of the Stone Age')
+    expect(unlisted.patchName).not.toBe('OCEAN AVE ')
+    expect(unlisted.patchName).toContain('QUEENS')
+    expect(derivePatchNameFromPrompt('timbre do Nirvana Nevermind')).toBe('NIRVANA NE')
   })
 })
 

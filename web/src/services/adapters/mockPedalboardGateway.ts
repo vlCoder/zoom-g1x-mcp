@@ -1,6 +1,7 @@
 import type { EffectSlot, Patch } from '../../domain/entities/patch'
 import { normalizePatchName } from '../../domain/rules/chainRules'
 import {
+  classifyToneArchetype,
   isExplicitTonePrompt,
   OFFLINE_HELP_MESSAGE,
   parseSlotManagementIntent,
@@ -327,14 +328,71 @@ export class MockPedalboardGateway implements IPedalboardGateway {
       },
     })
 
-    const isSiamesePrompt = /siamese|pumpkins|muff/i.test(prompt)
+    const { archetype, patchName } = classifyToneArchetype(prompt)
 
-    if (isSiamesePrompt) {
+    if (archetype === 'FOO_FIGHTERS') {
       const timer = setTimeout(() => {
         this.timers.delete(timer)
         const updatedPatch: Patch = {
           slotNumber: this.activeSlot,
-          name: normalizePatchName('SIAMESE DR'),
+          name: normalizePatchName(patchName),
+          effects: [
+            createOceanAveEffects()[0],
+            {
+              ...createOceanAveEffects()[1],
+              parameters: [
+                { id: '0', name: 'GAIN', value: 16, min: 0, max: 100, defaultValue: 10 },
+                { id: '1', name: 'BOOST', value: 0, min: 0, max: 1, defaultValue: 0 },
+                { id: '2', name: 'TONE', value: 68, min: 0, max: 100, defaultValue: 65 },
+                { id: '3', name: 'VOL', value: 78, min: 0, max: 100, defaultValue: 75 },
+              ],
+            },
+            {
+              ...createOceanAveEffects()[2],
+              parameters: [
+                { id: '0', name: 'MODE', value: 1, min: 0, max: 1, defaultValue: 1 },
+                { id: '1', name: 'BASS', value: 48, min: 0, max: 100, defaultValue: 46 },
+                { id: '2', name: 'MID', value: 70, min: 0, max: 100, defaultValue: 70 },
+                { id: '3', name: 'TREBLE', value: 68, min: 0, max: 100, defaultValue: 68 },
+                { id: '4', name: 'PRES', value: 58, min: 0, max: 100, defaultValue: 55 },
+                { id: '5', name: 'GAIN', value: 68, min: 0, max: 100, defaultValue: 65 },
+                { id: '6', name: 'VOL', value: 78, min: 0, max: 100, defaultValue: 75 },
+              ],
+            },
+            createOceanAveEffects()[3],
+          ],
+          isDirty: true,
+        }
+        this.patches.set(this.activeSlot, clonePatch(updatedPatch))
+
+        this.emit({
+          type: 'PATCH_UPDATED',
+          payload: {
+            patch: clonePatch(updatedPatch),
+            updatedParamKeys: ['1-0', '1-2', '2-2', '2-5', '2-6'],
+          },
+        })
+
+        this.emit({
+          type: 'AI_LOG',
+          payload: {
+            source: 'AI',
+            text: `Timbre Foo Fighters (${patchName.trim()}) aplicado: ZNR + TS_DRIVE (GAIN 16, TONE 68) empurrando RECTI_ORG (MID 70, GAIN 68, VOL 78) + MS4X12.`,
+            activeSkill: null,
+            isProcessing: false,
+          },
+        })
+      }, 600)
+      this.timers.add(timer)
+      return
+    }
+
+    if (archetype === 'SIAMESE_FUZZ') {
+      const timer = setTimeout(() => {
+        this.timers.delete(timer)
+        const updatedPatch: Patch = {
+          slotNumber: this.activeSlot,
+          name: normalizePatchName(patchName),
           effects: createSiameseDreamEffects(),
           isDirty: true,
         }
