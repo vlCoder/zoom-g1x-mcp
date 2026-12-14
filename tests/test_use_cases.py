@@ -191,31 +191,74 @@ def test_intent_router_crud_and_no_destructive_fallback(memory_bridge):
     assert len(writes) == 0
 
 
-def test_generate_tone_foo_fighters_and_unlisted_bands(memory_bridge):
-    bridge, _mem, _writes = memory_bridge
-    router = IntentRouter(bridge)
+def test_generate_tone_with_mocked_llm_and_clamping(memory_bridge):
+    from application.use_cases.generate_tone import GenerateToneUseCase, load_skill_instructions
 
-    # 1) Receita dedicada Foo Fighters / Monkey Wrench
-    res_foo = router.route(
-        "crie um timbre igual ao do Foo Fighters na música Monkey Wrench",
-        active_slot=50,
-    )
-    assert res_foo.status == "success"
-    assert res_foo.operation == "generate_tone"
-    assert res_foo.updated_patch is not None
-    assert res_foo.updated_patch["name"] == "MONKEY WRN"
-    effect_ids = [e["effectId"] for e in res_foo.updated_patch["effects"]]
-    assert effect_ids == ["ZNR", "TS_DRIVE", "RECTI_ORG", "MS4X12"]
+    bridge, _mem, writes = memory_bridge
+    skill_text = load_skill_instructions()
+    assert "MS4X12" in skill_text
+    assert "Metodologia" in skill_text
 
-    # 2) Banda inédita NÃO deve cair em OCEAN AVE
-    res_custom = router.route(
-        "crie um timbre estilo Arctic Monkeys indie rock",
-        active_slot=51,
-    )
-    assert res_custom.status == "success"
-    assert res_custom.updated_patch is not None
-    assert res_custom.updated_patch["name"] != "OCEAN AVE "
-    assert "ARCTIC" in res_custom.updated_patch["name"]
+    # 1) Clean com chorus via LLM mockado
+    def fake_clean_llm(prompt: str, skill: str) -> dict:
+        assert "clean" in prompt.lower()
+        assert len(skill) > 100
+        return {
+            "patch_name": "blink cln!",
+            "effects": [
+                {"effect_id": "TS_DRIVE", "enabled": True, "params": {"GAIN": 4, "BOOST": 0, "TONE": 68, "VOL": 76}},
+                {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1, "D57_D421": 52, "HI": 60, "LO": 48}},
+                {"effect_id": "CHORUS", "enabled": True, "params": {"DEPTH": 42, "RATE": 22, "TONE": 6, "MIX": 40}},
+            ],
+            "explanation": "Clean cristalino com chorus modulado e gabinete MS4X12.",
+        }
+
+    uc_clean = GenerateToneUseCase(bridge, llm_synthesizer=fake_clean_llm)
+    res_clean = uc_clean.execute("crie um timbre clean com chorus brilhante", slot=50)
+    assert res_clean is not None
+    assert res_clean["patch"]["name"] == "BLINK CLN!"
+    assert [e["effectId"] for e in res_clean["patch"]["effects"]] == ["TS_DRIVE", "MS4X12", "CHORUS"]
+    assert "Clean cristalino" in res_clean["summary"]
+
+    # 2) Fuzz espacial com parâmetros fora do range e estouro de DSP -> clamp + teto 100% DSP
+    def fake_clamping_llm(_prompt: str, _skill: str) -> dict:
+        return {
+            "patch_name": "SPACE FUZZ",
+            "effects": [
+                {"effect_id": "ZNR", "enabled": True, "params": {"THRSH": 999, "DEPTH": -10}},
+                {"effect_id": "NYC_MUFF", "enabled": True, "params": {"SUSTAIN": 150, "VOL": 80}},
+                {"effect_id": "MS_800", "enabled": True, "params": {"MID": 80, "GAIN": 55, "VOL": 78}},
+                {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1}},
+                {"effect_id": "ANALOG_DELAY", "enabled": True, "params": {"TIME": 9999, "MIX": 45}},
+                # Este 6º bloco (e acima de 100% DSP) deve ser descartado com segurança
+                {"effect_id": "RECTI_ORG", "enabled": True, "params": {"GAIN": 80, "VOL": 78}},
+            ],
+            "explanation": "Fuzz espacial com delay longo.",
+        }
+
+    uc_fuzz = GenerateToneUseCase(bridge, llm_synthesizer=fake_clamping_llm)
+    res_fuzz = uc_fuzz.execute("crie um timbre fuzz espacial psicodélico", slot=51)
+    assert res_fuzz is not None
+    assert res_fuzz["patch"]["name"] == "SPACE FUZZ"
+    effects = res_fuzz["patch"]["effects"]
+    assert [e["effectId"] for e in effects] == ["ZNR", "NYC_MUFF", "MS_800", "MS4X12", "ANALOG_DELAY"]
+    assert sum(e["dspCost"] for e in effects) <= 100
+    # Verifica clamping de THRSH=999 -> 100, DEPTH=-10 -> 0, TIME=9999 -> 3000
+    znr_params = {p["name"]: p["value"] for p in effects[0]["parameters"]}
+    delay_params = {p["name"]: p["value"] for p in effects[4]["parameters"]}
+    assert znr_params["THRSH"] == 100
+    assert znr_params["DEPTH"] == 0
+    assert delay_params["TIME"] == 3000
+
+    # 3) Fallback local sem GEMINI_API_KEY (não cai em OCEAN AVE)
+    writes.clear()
+    with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        router = IntentRouter(bridge)
+        res_fallback = router.route("crie um timbre metal moderno pesado", active_slot=52)
+        assert res_fallback.status == "success"
+        assert res_fallback.updated_patch is not None
+        assert res_fallback.updated_patch["name"] != "OCEAN AVE "
+        assert "RECTI_ORG" in [e["effectId"] for e in res_fallback.updated_patch["effects"]]
 
 
 def test_src_api_entrypoint_compatibility():

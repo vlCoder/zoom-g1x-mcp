@@ -1,9 +1,18 @@
+import json
+import os
 import re
 import unicodedata
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 from catalog import EFFECTS_CATALOG
 from midi_bridge import ZoomMidiBridge
 from validator import EffectSlotInput, PatchConfig
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_SKILL_CANDIDATE_PATHS = (
+    _PROJECT_ROOT / ".agent" / "skills" / "guitar-tone-engineer" / "SKILL.md",
+    _PROJECT_ROOT / ".antigravity" / "skills" / "guitar-tone-engineer" / "SKILL.md",
+)
 
 _NAME_STOPWORDS = {
     "crie",
@@ -78,11 +87,19 @@ _TONE_TRIGGER_KEYWORDS = (
     "fuzz",
     "clean",
     "limpo",
+    "crunch",
     "metal",
     "hardcore",
     "rock",
     "indie",
     "shoegaze",
+    "chorus",
+    "delay",
+    "drive",
+    "overdrive",
+    "distortion",
+    "distorção",
+    "distorcao",
     "90s",
     "recti",
     "ms 800",
@@ -94,8 +111,42 @@ _TONE_TRIGGER_KEYWORDS = (
 )
 
 
+def _load_dotenv_if_present() -> None:
+    """Carrega variáveis do arquivo .env na raiz do projeto sem sobrescrever o ambiente."""
+    env_path = _PROJECT_ROOT / ".env"
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+def load_skill_instructions() -> str:
+    """Lê dinamicamente o conteúdo de guitar-tone-engineer/SKILL.md."""
+    for path in _SKILL_CANDIDATE_PATHS:
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    return ""
+
+
+def normalize_patch_name(raw_name: str, fallback: str = "CUSTOM TNE") -> str:
+    """Normaliza um nome para exatamente 10 caracteres ASCII maiúsculos."""
+    normalized = unicodedata.normalize("NFKD", raw_name or "")
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii").upper()
+    cleaned = "".join(ch if 0x20 <= ord(ch) <= 0x7E else " " for ch in ascii_text).strip()
+    if not cleaned:
+        cleaned = fallback
+    return cleaned[:10].ljust(10)
+
+
 def derive_patch_name(prompt: str, fallback: str = "CUSTOM TNE") -> str:
-    """Deriva um nome ASCII de 10 caracteres a partir do artista/música citado no prompt."""
+    """Deriva um nome ASCII de 10 caracteres a partir do pedido do usuário."""
     normalized = unicodedata.normalize("NFKD", prompt)
     ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
     tokens = re.findall(r"[A-Za-z0-9]+", ascii_text)
@@ -105,9 +156,69 @@ def derive_patch_name(prompt: str, fallback: str = "CUSTOM TNE") -> str:
         if tok.lower() not in _NAME_STOPWORDS and not tok.isdigit()
     ]
     if not meaningful:
-        return fallback[:10].ljust(10)
-    candidate = " ".join(meaningful)
-    return candidate[:10].ljust(10)
+        return normalize_patch_name(fallback, fallback)
+    return normalize_patch_name(" ".join(meaningful), fallback)
+
+
+def sanitize_and_validate_llm_payload(
+    payload: dict[str, Any], slot: int, prompt: str
+) -> tuple[PatchConfig, str, list[str]]:
+    """
+    Valida e aplica clamp automático em todos os módulos e parâmetros retornados pelo LLM
+    contra EFFECTS_CATALOG, respeitando o limite de 5 slots e o teto de 100% de DSP.
+    """
+    raw_name = str(payload.get("patch_name") or "").strip()
+    patch_name = (
+        normalize_patch_name(raw_name) if raw_name else derive_patch_name(prompt)
+    )
+
+    raw_effects = payload.get("effects") or []
+    validated_effects: list[EffectSlotInput] = []
+    highlight_keys: list[str] = []
+    total_dsp = 0
+
+    for item in raw_effects:
+        if len(validated_effects) >= 5 or not isinstance(item, dict):
+            continue
+        effect_id = str(item.get("effect_id") or "").strip().upper()
+        spec = EFFECTS_CATALOG.get(effect_id)
+        if spec is None:
+            continue
+        if total_dsp + spec.dsp_cost > 100:
+            continue
+
+        raw_params = item.get("params") if isinstance(item.get("params"), dict) else {}
+        clamped_params: dict[str, int] = {}
+        slot_idx = len(validated_effects)
+        for p_spec in spec.params:
+            raw_val = raw_params.get(p_spec.name, p_spec.default)
+            try:
+                num_val = int(round(float(raw_val)))
+            except (TypeError, ValueError):
+                num_val = p_spec.default
+            clamped = max(p_spec.min_val, min(p_spec.max_val, num_val))
+            clamped_params[p_spec.name] = clamped
+            if p_spec.name in raw_params and len(highlight_keys) < 6:
+                highlight_keys.append(f"{slot_idx}-{p_spec.index}")
+
+        validated_effects.append(
+            EffectSlotInput(
+                effect_id=spec.id,
+                enabled=bool(item.get("enabled", True)),
+                params=clamped_params,
+            )
+        )
+        total_dsp += spec.dsp_cost
+
+    if not validated_effects:
+        raise ValueError("LLM não retornou nenhum efeito válido do catálogo.")
+
+    cfg = PatchConfig(slot=slot, name=patch_name, effects=validated_effects)
+    explanation = str(
+        payload.get("explanation")
+        or f"Timbre '{patch_name.strip()}' sintetizado via IA ({len(validated_effects)} módulos, {total_dsp}% DSP)."
+    )
+    return cfg, explanation, highlight_keys
 
 
 def patch_config_to_frontend(config: PatchConfig) -> dict[str, Any]:
@@ -144,232 +255,142 @@ def patch_config_to_frontend(config: PatchConfig) -> dict[str, Any]:
     }
 
 
+def _call_gemini_json(prompt: str, skill_text: str) -> dict[str, Any]:
+    """Consulta o Google Gemini (google-genai) retornando JSON estruturado guiado pela SKILL.md."""
+    from google import genai
+    from google.genai import types
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    client = genai.Client(api_key=api_key)
+
+    user_instruction = (
+        f"Pedido do guitarrista: {prompt}\n\n"
+        "Retorne APENAS um objeto JSON válido (sem markdown) no formato:\n"
+        '{"patch_name": "MAX10CHARS", "effects": [{"effect_id": "ZNR", "enabled": true, '
+        '"params": {"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}}], '
+        '"explanation": "Resumo técnico curto em português."}'
+    )
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=user_instruction,
+        config=types.GenerateContentConfig(
+            system_instruction=skill_text,
+            response_mime_type="application/json",
+            temperature=0.4,
+        ),
+    )
+    raw_text = (response.text or "").strip()
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
+    return json.loads(raw_text)
+
+
 class GenerateToneUseCase:
     """
-    Sintetiza patches calibrados da skill guitar-tone-engineer (âncoras dedicadas +
-    síntese estilística generativa para qualquer banda/música, sem fallback para OCEAN AVE
-    e sem fallback destrutivo para comandos não relacionados a timbre).
+    Motor de síntese de timbres guiado dinamicamente por guitar-tone-engineer/SKILL.md
+    via LLM (Google Gemini), com validação/clamping rigoroso contra EFFECTS_CATALOG e
+    fallback estilístico local apenas quando GEMINI_API_KEY não estiver configurada.
     """
 
-    def __init__(self, bridge: ZoomMidiBridge) -> None:
+    def __init__(
+        self,
+        bridge: ZoomMidiBridge,
+        llm_synthesizer: Callable[[str, str], dict[str, Any]] | None = None,
+    ) -> None:
         self._bridge = bridge
+        self._llm_synthesizer = llm_synthesizer
 
     @staticmethod
-    def match_recipe(prompt: str, slot: int) -> tuple[PatchConfig, str, list[str]] | None:
+    def is_tone_request(prompt: str) -> bool:
         text = prompt.lower()
+        return any(k in text for k in _TONE_TRIGGER_KEYWORDS)
 
-        if any(
-            k in text
-            for k in (
-                "foo fighters",
-                "monkey wrench",
-                "colour and the shape",
-                "everlong",
-                "dave grohl",
-            )
-        ):
-            patch_name = "MONKEY WRN" if "monkey wrench" in text else "FOO FIGHT "
-            cfg = PatchConfig(
-                slot=slot,
-                name=patch_name,
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}),
-                    EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 16, "BOOST": 0, "TONE": 68, "VOL": 78}),
-                    EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 48, "MID": 70, "TREBLE": 68, "PRES": 58, "GAIN": 68, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 48, "HI": 58, "LO": 50}),
-                ],
-            )
+    @staticmethod
+    def _synthesize_local_fallback(
+        prompt: str, slot: int
+    ) -> tuple[PatchConfig, str, list[str]]:
+        """Fallback estilístico genérico (sem receitas fixas de bandas) usado sem GEMINI_API_KEY."""
+        text = prompt.lower()
+        patch_name = derive_patch_name(prompt, "CUSTOM TNE")
+
+        if any(k in text for k in ("clean", "limpo", "dedilhado", "arpejo", "indie")):
+            effects = [
+                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 20, "DECAY": 0}),
+                EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 5, "BOOST": 0, "TONE": 64, "VOL": 75}),
+                EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 52, "HI": 58, "LO": 50}),
+                EffectSlotInput(effect_id="CHORUS", enabled=True, params={"DEPTH": 36, "RATE": 24, "TONE": 5, "MIX": 36}),
+                EffectSlotInput(effect_id="ANALOG_DELAY", enabled=True, params={"TIME": 340, "F_B": 30, "MIX": 24, "TAIL": 1}),
+            ]
             return (
-                cfg,
-                f"Timbre Foo Fighters ({patch_name.strip()}) aplicado: ZNR + TS_DRIVE (GAIN 16, TONE 68) empurrando RECTI_ORG (MID 70, GAIN 68, VOL 78) + MS4X12.",
-                ["1-0", "1-2", "2-2", "2-5", "2-6"],
+                PatchConfig(slot=slot, name=patch_name, effects=effects),
+                f"Timbre Clean ({patch_name.strip()}) sintetizado em modo local: TS_DRIVE leve + MS4X12 + CHORUS + ANALOG_DELAY.",
+                ["1-0", "3-0", "3-3", "4-0", "4-2"],
             )
 
-        if any(k in text for k in ("siamese", "pumpkins", "muff", "fuzz", "shoegaze")):
-            patch_name = (
-                "SIAMESE DR"
-                if any(k in text for k in ("siamese", "pumpkins"))
-                else derive_patch_name(prompt, "FUZZ 90S  ")
-            )
-            cfg = PatchConfig(
-                slot=slot,
-                name=patch_name,
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 35, "DECAY": 0}),
-                    EffectSlotInput(effect_id="NYC_MUFF", enabled=True, params={"SUSTAIN": 82, "TONE": 56, "BAL": 100, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 1, "BASS": 50, "MID": 74, "TREBLE": 62, "PRES": 55, "GAIN": 52, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 50, "HI": 55, "LO": 52}),
-                ],
-            )
+        if any(k in text for k in ("fuzz", "muff", "shoegaze")):
+            effects = [
+                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 35, "DECAY": 0}),
+                EffectSlotInput(effect_id="NYC_MUFF", enabled=True, params={"SUSTAIN": 82, "TONE": 56, "BAL": 100, "VOL": 78}),
+                EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 1, "BASS": 50, "MID": 74, "TREBLE": 62, "PRES": 55, "GAIN": 52, "VOL": 78}),
+                EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 50, "HI": 55, "LO": 52}),
+            ]
             return (
-                cfg,
-                f"Timbre Fuzz 90s ({patch_name.strip()}) aplicado: NYC_MUFF empurrando MS_800 com MID 74 e unity gain seguro (VOL 78).",
-                ["1-0", "1-1", "1-3", "2-2", "2-5", "2-6"],
+                PatchConfig(slot=slot, name=patch_name, effects=effects),
+                f"Timbre Fuzz ({patch_name.strip()}) sintetizado em modo local: NYC_MUFF + MS_800 (MID 74) + MS4X12.",
+                ["1-0", "1-1", "2-2", "2-5"],
             )
 
-        if any(k in text for k in ("deftones", "linkin", "limp", "bizkit", "soad", "system", "bmth", "bring me", "nu-metal", "numetal", "drop c")):
-            cfg = PatchConfig(
-                slot=slot,
-                name="NU METAL  ",
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 40, "DECAY": 0}),
-                    EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 5, "BOOST": 0, "TONE": 72, "VOL": 80}),
-                    EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 44, "MID": 62, "TREBLE": 72, "PRES": 60, "GAIN": 78, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 45, "HI": 60, "LO": 46}),
-                    EffectSlotInput(effect_id="CHORUS", enabled=False, params={"DEPTH": 38, "RATE": 22, "TONE": 5, "MIX": 35}),
-                ],
-            )
+        if any(k in text for k in ("metal", "hardcore", "heavy", "pesado", "punk", "drop d", "drop c", "recti")):
+            effects = [
+                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 34, "DECAY": 0}),
+                EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 10, "BOOST": 0, "TONE": 70, "VOL": 78}),
+                EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 46, "MID": 68, "TREBLE": 70, "PRES": 58, "GAIN": 72, "VOL": 78}),
+                EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 46, "HI": 58, "LO": 48}),
+            ]
             return (
-                cfg,
-                "Timbre Nu-Metal 2000s aplicado: ZNR firme + TS_DRIVE enxugando subgraves + RECTI_ORG (GAIN 78, BASS 44) + CHORUS em standby.",
-                ["1-2", "1-3", "2-1", "2-5", "2-6"],
-            )
-
-        if any(k in text for k in ("emo", "sunny day", "sdre", "samiam", "post-hardcore")):
-            cfg = PatchConfig(
-                slot=slot,
-                name="SDRE EMO  ",
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 25, "DECAY": 0}),
-                    EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 12, "BOOST": 0, "TONE": 64, "VOL": 75}),
-                    EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 1, "BASS": 50, "MID": 74, "TREBLE": 68, "PRES": 56, "GAIN": 54, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 50, "HI": 56, "LO": 50}),
-                    EffectSlotInput(effect_id="ANALOG_DELAY", enabled=True, params={"TIME": 320, "F_B": 30, "MIX": 24, "TAIL": 1}),
-                ],
-            )
-            return (
-                cfg,
-                "Timbre Emo 90s / Post-Hardcore aplicado: MS_800 articulado (GAIN 54, MID 74) + ANALOG_DELAY sutil.",
-                ["1-0", "2-2", "2-5", "4-0", "4-2"],
-            )
-
-        if any(k in text for k in ("pearl jam", "silverchair", "grunge")):
-            patch_name = (
-                "GRUNGE 90S"
-                if "grunge" in text
-                else derive_patch_name(prompt, "GRUNGE 90S")
-            )
-            cfg = PatchConfig(
-                slot=slot,
-                name=patch_name,
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 28, "DECAY": 0}),
-                    EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 16, "BOOST": 0, "TONE": 62, "VOL": 75}),
-                    EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 1, "BASS": 50, "MID": 76, "TREBLE": 62, "PRES": 54, "GAIN": 60, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 52, "HI": 55, "LO": 52}),
-                ],
-            )
-            return (
-                cfg,
-                f"Timbre Grunge Orgânico 90s ({patch_name.strip()}) aplicado: TS_DRIVE + MS_800 com médios em 76 e MS4X12 equilibrado.",
-                ["1-0", "2-2", "2-5", "2-6"],
-            )
-
-        if any(
-            k in text
-            for k in (
-                "yellowcard",
-                "ocean ave",
-                "blink",
-                "face to face",
-                "pop punk",
-                "skate punk",
-                "paramore",
-            )
-        ):
-            cfg = PatchConfig(
-                slot=slot,
-                name="OCEAN AVE ",
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}),
-                    EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 8, "BOOST": 0, "TONE": 70, "VOL": 75}),
-                    EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 45, "MID": 72, "TREBLE": 70, "PRES": 58, "GAIN": 65, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 45, "HI": 58, "LO": 50}),
-                ],
-            )
-            return (
-                cfg,
-                "Timbre Pop Punk Drop D aplicado: TS_DRIVE (clean boost) + RECTI_ORG (BASS 45, MID 72, GAIN 65, VOL 78) + MS4X12.",
+                PatchConfig(slot=slot, name=patch_name, effects=effects),
+                f"Timbre High-Gain ({patch_name.strip()}) sintetizado em modo local: ZNR + TS_DRIVE + RECTI_ORG (GAIN 72) + MS4X12.",
                 ["1-2", "2-1", "2-2", "2-5", "2-6"],
             )
 
-        # Síntese estilística generativa para bandas/músicas inéditas (sem cair em OCEAN AVE)
-        if any(k in text for k in _TONE_TRIGGER_KEYWORDS):
-            patch_name = derive_patch_name(prompt, "CUSTOM TNE")
+        effects = [
+            EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 28, "DECAY": 0}),
+            EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 14, "BOOST": 0, "TONE": 65, "VOL": 76}),
+            EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 1, "BASS": 50, "MID": 72, "TREBLE": 64, "PRES": 56, "GAIN": 58, "VOL": 78}),
+            EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 50, "HI": 56, "LO": 50}),
+        ]
+        return (
+            PatchConfig(slot=slot, name=patch_name, effects=effects),
+            f"Timbre Crunch/Rock ({patch_name.strip()}) sintetizado em modo local: TS_DRIVE + MS_800 (MID 72, GAIN 58) + MS4X12.",
+            ["1-0", "2-2", "2-5", "2-6"],
+        )
 
-            if any(k in text for k in ("clean", "limpo", "dedilhado", "arpejo", "indie")):
-                cfg = PatchConfig(
-                    slot=slot,
-                    name=patch_name,
-                    effects=[
-                        EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 20, "DECAY": 0}),
-                        EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 5, "BOOST": 0, "TONE": 62, "VOL": 75}),
-                        EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 52, "HI": 58, "LO": 50}),
-                        EffectSlotInput(effect_id="CHORUS", enabled=True, params={"DEPTH": 35, "RATE": 24, "TONE": 5, "MIX": 34}),
-                        EffectSlotInput(effect_id="ANALOG_DELAY", enabled=True, params={"TIME": 350, "F_B": 30, "MIX": 24, "TAIL": 1}),
-                    ],
-                )
-                return (
-                    cfg,
-                    f"Timbre Clean/Indie ({patch_name.strip()}) sintetizado: TS_DRIVE leve + MS4X12 + CHORUS + ANALOG_DELAY.",
-                    ["1-0", "3-0", "3-3", "4-0", "4-2"],
-                )
+    def synthesize(self, prompt: str, slot: int) -> tuple[PatchConfig, str, list[str]] | None:
+        if not self.is_tone_request(prompt):
+            return None
 
-            if any(k in text for k in ("metal", "hardcore", "heavy", "pesado", "drop d", "recti")):
-                cfg = PatchConfig(
-                    slot=slot,
-                    name=patch_name,
-                    effects=[
-                        EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 36, "DECAY": 0}),
-                        EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 8, "BOOST": 0, "TONE": 70, "VOL": 80}),
-                        EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 45, "MID": 66, "TREBLE": 70, "PRES": 58, "GAIN": 74, "VOL": 78}),
-                        EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 46, "HI": 58, "LO": 48}),
-                    ],
-                )
-                return (
-                    cfg,
-                    f"Timbre High-Gain ({patch_name.strip()}) sintetizado: ZNR + TS_DRIVE (tight boost) + RECTI_ORG (GAIN 74, MID 66) + MS4X12.",
-                    ["1-2", "2-1", "2-2", "2-5", "2-6"],
-                )
+        _load_dotenv_if_present()
+        skill_text = load_skill_instructions()
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
-            if "punk" in text:
-                cfg = PatchConfig(
-                    slot=slot,
-                    name=patch_name,
-                    effects=[
-                        EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}),
-                        EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 10, "BOOST": 0, "TONE": 68, "VOL": 76}),
-                        EffectSlotInput(effect_id="RECTI_ORG", enabled=True, params={"MODE": 1, "BASS": 46, "MID": 72, "TREBLE": 68, "PRES": 56, "GAIN": 66, "VOL": 78}),
-                        EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 46, "HI": 58, "LO": 50}),
-                    ],
-                )
-                return (
-                    cfg,
-                    f"Timbre Punk ({patch_name.strip()}) sintetizado: TS_DRIVE + RECTI_ORG (MID 72, GAIN 66) + MS4X12.",
-                    ["1-0", "2-2", "2-5", "2-6"],
-                )
+        synthesizer = self._llm_synthesizer
+        if synthesizer is None and api_key:
+            synthesizer = _call_gemini_json
 
-            # Arquétipo padrão Rock / Alt-Rock 90s (MS_800 britânico articulado)
-            cfg = PatchConfig(
-                slot=slot,
-                name=patch_name,
-                effects=[
-                    EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 28, "DECAY": 0}),
-                    EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 14, "BOOST": 0, "TONE": 65, "VOL": 76}),
-                    EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 1, "BASS": 50, "MID": 72, "TREBLE": 64, "PRES": 56, "GAIN": 58, "VOL": 78}),
-                    EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 50, "HI": 56, "LO": 50}),
-                ],
-            )
-            return (
-                cfg,
-                f"Timbre Alt-Rock ({patch_name.strip()}) sintetizado sob medida: TS_DRIVE + MS_800 (MID 72, GAIN 58, VOL 78) + MS4X12.",
-                ["1-0", "2-2", "2-5", "2-6"],
-            )
+        if synthesizer is not None:
+            try:
+                llm_payload = synthesizer(prompt, skill_text)
+                return sanitize_and_validate_llm_payload(llm_payload, slot, prompt)
+            except Exception:
+                # Fallback local seguro caso o LLM falhe ou retorne JSON inválido
+                pass
 
-        return None
+        return self._synthesize_local_fallback(prompt, slot)
 
     def execute(self, prompt: str, slot: int) -> dict[str, Any] | None:
-        matched = self.match_recipe(prompt, slot)
+        matched = self.synthesize(prompt, slot)
         if matched is None:
             return None
 
