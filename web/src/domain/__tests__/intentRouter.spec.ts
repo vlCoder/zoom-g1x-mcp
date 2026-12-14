@@ -3,6 +3,7 @@ import {
   classifyToneArchetype,
   derivePatchNameFromPrompt,
   extractSlotNumbers,
+  extractTargetSlotsFromPrompt,
   OFFLINE_HELP_MESSAGE,
   parseSlotManagementIntent,
   validateWritableSlots,
@@ -20,6 +21,9 @@ describe('intentRouter (domain parser)', () => {
     expect(extractSlotNumbers('grave o que está no slot 17 no slot 10 e 11')).toEqual([
       17, 10, 11,
     ])
+    expect(extractTargetSlotsFromPrompt('grave no slot 10')).toEqual([10])
+    expect(extractTargetSlotsFromPrompt('grave nos slots 10 e 11')).toEqual([10, 11])
+    expect(extractTargetSlotsFromPrompt('crie um timbre clean')).toEqual([])
   })
 
   it('parses clear, copy, move, swap, and rename intents', () => {

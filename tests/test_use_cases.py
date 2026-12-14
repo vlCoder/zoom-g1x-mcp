@@ -261,6 +261,94 @@ def test_generate_tone_with_mocked_llm_and_clamping(memory_bridge):
         assert "RECTI_ORG" in [e["effectId"] for e in res_fallback.updated_patch["effects"]]
 
 
+def test_explicit_slot_parsing_and_multi_slot_generation(memory_bridge):
+    from application.use_cases.generate_tone import (
+        GenerateToneUseCase,
+        extract_target_slots_from_prompt,
+    )
+
+    bridge, _mem, writes = memory_bridge
+
+    # Parser singular e plural
+    assert extract_target_slots_from_prompt("grave no slot 10") == [10]
+    assert extract_target_slots_from_prompt("grave nos slots 10 e 11") == [10, 11]
+    assert extract_target_slots_from_prompt("banco 12") == [12]
+    assert extract_target_slots_from_prompt("crie um timbre clean brilhante") == []
+
+    # 1) "grave no slot 10" -> grava estritamente no 10 (nunca no 50)
+    deployed: list[tuple[int, str, int]] = []
+
+    def fake_deploy(cfg: PatchConfig, dry_run: bool = False) -> dict:
+        deployed.append((cfg.slot, cfg.name, len(cfg.effects)))
+        return {"status": "success", "slot": cfg.slot, "name": cfg.name}
+
+    with (
+        patch.object(bridge, "deploy_patch", side_effect=fake_deploy),
+        patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False),
+    ):
+        uc = GenerateToneUseCase(bridge)
+        res_10 = uc.execute("crie um timbre punk e grave no slot 10", active_slot=17)
+        assert res_10 is not None
+        assert res_10["affected_slots"] == [10]
+        assert "[Skill: guitar-tone-engineer]" in res_10["summary"]
+        assert deployed == [(10, res_10["patch"]["name"], len(res_10["patch"]["effects"]))]
+
+    # 2) "grave nos slots 10 e 11" (drive + clean) via LLM mockado -> grava 2 patches nos slots 10 e 11
+    deployed.clear()
+
+    def fake_multi_llm(_prompt: str, _skill: str) -> dict:
+        return {
+            "patches": [
+                {
+                    "target_slot": 10,
+                    "patch_name": "BLINK DRV ",
+                    "effects": [
+                        {"effect_id": "ZNR", "enabled": True, "params": {"THRSH": 30}},
+                        {"effect_id": "TS_DRIVE", "enabled": True, "params": {"GAIN": 10, "VOL": 78}},
+                        {"effect_id": "RECTI_ORG", "enabled": True, "params": {"GAIN": 66, "MID": 72, "VOL": 78}},
+                        {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1}},
+                    ],
+                    "explanation": "Drive Enema of the State.",
+                },
+                {
+                    "target_slot": 11,
+                    "patch_name": "BLINK CLN ",
+                    "effects": [
+                        {"effect_id": "TS_DRIVE", "enabled": True, "params": {"GAIN": 4, "VOL": 75}},
+                        {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1}},
+                        {"effect_id": "CHORUS", "enabled": True, "params": {"DEPTH": 38, "MIX": 36}},
+                    ],
+                    "explanation": "Clean cristalino com chorus.",
+                },
+            ]
+        }
+
+    with patch.object(bridge, "deploy_patch", side_effect=fake_deploy):
+        uc_multi = GenerateToneUseCase(bridge, llm_synthesizer=fake_multi_llm)
+        res_multi = uc_multi.execute(
+            "Crie um timbre estilo Blink 182, faça um timbre clean tambem e grave nos slots 10 e 11",
+            active_slot=17,
+        )
+        assert res_multi is not None
+        assert res_multi["affected_slots"] == [10, 11]
+        assert "[Skill: guitar-tone-engineer]" in res_multi["summary"]
+        assert [d[0] for d in deployed] == [10, 11]
+        assert deployed[0][1] == "BLINK DRV "
+        assert deployed[1][1] == "BLINK CLN "
+
+    # 3) Prompt sem número de slot -> usa active_slot passado pela UI (ex.: 23), nunca 50 fixo
+    deployed.clear()
+    with (
+        patch.object(bridge, "deploy_patch", side_effect=fake_deploy),
+        patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False),
+    ):
+        uc_active = GenerateToneUseCase(bridge)
+        res_active = uc_active.execute("crie um timbre clean brilhante", active_slot=23)
+        assert res_active is not None
+        assert res_active["affected_slots"] == [23]
+        assert deployed[0][0] == 23
+
+
 def test_src_api_entrypoint_compatibility():
     from src.api import app
 

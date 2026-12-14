@@ -49,6 +49,32 @@ export function extractSlotNumbers(text: string): number[] {
 }
 
 /**
+ * Extracts explicit target slots from tone-generation prompts (singular or plural):
+ * e.g. "slot 10", "no slot 10", "slots 10 e 11", "nos slots 10, 11", "banco 10", "grave no 10".
+ * Returns empty array when no slot is explicitly mentioned (caller must use activeSlot, never 50).
+ */
+export function extractTargetSlotsFromPrompt(prompt: string): number[] {
+  const slots: number[] = []
+  const clauseRegex =
+    /\b(?:nos?\s+)?(?:slots?|bancos?)\s+(\d{1,2}(?:\s*(?:,|e|ao|até|ate|a|-)\s*\d{1,2})*)/gi
+
+  for (const match of prompt.matchAll(clauseRegex)) {
+    const segment = match[1]
+    slots.push(...extractSlotNumbers(segment))
+  }
+
+  if (slots.length === 0) {
+    const shortRegex =
+      /\b(?:grave|gravar|salve|salvar|coloque|aplique)\s+(?:no|nos|em)\s+(\d{1,2}(?:\s*(?:,|e)\s*\d{1,2})*)\b/gi
+    for (const match of prompt.matchAll(shortRegex)) {
+      slots.push(...extractSlotNumbers(match[1]))
+    }
+  }
+
+  return Array.from(new Set(slots))
+}
+
+/**
  * Validates that every slot is within the writable Zoom G1X Four user bank (10..59).
  * Throws a clear Portuguese error if factory slots (0..9) or out-of-range slots are targeted.
  */

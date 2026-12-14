@@ -255,7 +255,64 @@ def patch_config_to_frontend(config: PatchConfig) -> dict[str, Any]:
     }
 
 
-def _call_gemini_json(prompt: str, skill_text: str) -> dict[str, Any]:
+SKILL_LABEL = "[Skill: guitar-tone-engineer]"
+
+
+def extract_target_slots_from_prompt(prompt: str) -> list[int]:
+    """
+    Extrai slots alvo mencionados explicitamente no prompt (singular ou plural):
+    ex.: 'slot 10', 'no slot 10', 'slots 10 e 11', 'nos slots 10, 11', 'slots 10 ao 12',
+    'banco 10', 'grave no 10'.
+    """
+    slots: list[int] = []
+    # 1) Captura cláusulas com 'slot(s)' ou 'banco(s)' seguidas de números/listas/intervalos
+    clause_pattern = re.compile(
+        r"\b(?:nos?\s+)?(?:slots?|bancos?)\s+(\d{1,2}(?:\s*(?:,|e|ao|até|ate|a|-)\s*\d{1,2})*)",
+        re.IGNORECASE,
+    )
+    for match in clause_pattern.finditer(prompt):
+        segment = match.group(1)
+        consumed: list[tuple[int, int]] = []
+        for rng in re.finditer(r"\b(\d{1,2})\s*(?:-|ao|até|ate|a)\s*(\d{1,2})\b", segment, re.IGNORECASE):
+            start, end = int(rng.group(1)), int(rng.group(2))
+            step = 1 if start <= end else -1
+            slots.extend(range(start, end + step, step))
+            consumed.append(rng.span())
+        for num in re.finditer(r"\b(\d{1,2})\b", segment):
+            if any(s <= num.start() and num.end() <= e for s, e in consumed):
+                continue
+            slots.append(int(num.group(1)))
+
+    # 2) Captura forma curta 'grave/salve/aplique no 10' quando não há palavra 'slot'
+    if not slots:
+        short_pattern = re.compile(
+            r"\b(?:grave|gravar|salve|salvar|coloque|aplique)\s+(?:no|nos|em)\s+(\d{1,2}(?:\s*(?:,|e)\s*\d{1,2})*)\b",
+            re.IGNORECASE,
+        )
+        for match in short_pattern.finditer(prompt):
+            for num in re.finditer(r"\b(\d{1,2})\b", match.group(1)):
+                slots.append(int(num.group(1)))
+
+    return list(dict.fromkeys(slots))
+
+
+def validate_target_slots(slots: list[int]) -> list[int]:
+    """Garante que todos os slots alvo estejam na faixa gravável 10..59 (protegendo 0..9)."""
+    for s in slots:
+        if 0 <= s < 10:
+            raise ValueError(
+                f"Slot de fábrica ({s}) é protegido contra gravação (0..9). Use slots entre 10 e 59."
+            )
+        if not (10 <= s <= 59):
+            raise ValueError(
+                f"Slot {s} fora do intervalo suportado (10..59) da Zoom G1X Four."
+            )
+    return slots
+
+
+def _call_gemini_json(
+    prompt: str, skill_text: str, target_slots: list[int] | None = None
+) -> dict[str, Any]:
     """Consulta o Google Gemini (google-genai) retornando JSON estruturado guiado pela SKILL.md."""
     from google import genai
     from google.genai import types
@@ -264,13 +321,27 @@ def _call_gemini_json(prompt: str, skill_text: str) -> dict[str, Any]:
     model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
     client = genai.Client(api_key=api_key)
 
-    user_instruction = (
-        f"Pedido do guitarrista: {prompt}\n\n"
-        "Retorne APENAS um objeto JSON válido (sem markdown) no formato:\n"
-        '{"patch_name": "MAX10CHARS", "effects": [{"effect_id": "ZNR", "enabled": true, '
-        '"params": {"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}}], '
-        '"explanation": "Resumo técnico curto em português."}'
+    slots_hint = (
+        f"Slots alvo solicitados pelo usuário: {target_slots}.\n"
+        if target_slots
+        else ""
     )
+    if target_slots and len(target_slots) > 1:
+        schema_hint = (
+            'Retorne APENAS um objeto JSON válido (sem markdown) no formato:\n'
+            '{"patches": [{"target_slot": 10, "patch_name": "MAX10CHARS", "effects": '
+            '[{"effect_id": "ZNR", "enabled": true, "params": {"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}}], '
+            '"explanation": "Resumo técnico curto em português."}]}'
+        )
+    else:
+        schema_hint = (
+            'Retorne APENAS um objeto JSON válido (sem markdown) no formato:\n'
+            '{"patch_name": "MAX10CHARS", "effects": [{"effect_id": "ZNR", "enabled": true, '
+            '"params": {"DETCT": 0, "DEPTH": 100, "THRSH": 30, "DECAY": 0}}], '
+            '"explanation": "Resumo técnico curto em português."}'
+        )
+
+    user_instruction = f"Pedido do guitarrista: {prompt}\n{slots_hint}\n{schema_hint}"
 
     response = client.models.generate_content(
         model=model_name,
@@ -367,40 +438,113 @@ class GenerateToneUseCase:
             ["1-0", "2-2", "2-5", "2-6"],
         )
 
-    def synthesize(self, prompt: str, slot: int) -> tuple[PatchConfig, str, list[str]] | None:
+    def synthesize_many(
+        self, prompt: str, target_slots: list[int]
+    ) -> list[tuple[PatchConfig, str, list[str]]] | None:
         if not self.is_tone_request(prompt):
             return None
 
+        validate_target_slots(target_slots)
         _load_dotenv_if_present()
         skill_text = load_skill_instructions()
         api_key = os.environ.get("GEMINI_API_KEY", "").strip()
 
         synthesizer = self._llm_synthesizer
         if synthesizer is None and api_key:
-            synthesizer = _call_gemini_json
+            synthesizer = lambda p, s: _call_gemini_json(p, s, target_slots)
 
         if synthesizer is not None:
             try:
                 llm_payload = synthesizer(prompt, skill_text)
-                return sanitize_and_validate_llm_payload(llm_payload, slot, prompt)
+                if isinstance(llm_payload, dict) and isinstance(llm_payload.get("patches"), list):
+                    results: list[tuple[PatchConfig, str, list[str]]] = []
+                    for idx, item in enumerate(llm_payload["patches"]):
+                        if not isinstance(item, dict):
+                            continue
+                        raw_slot = item.get("target_slot")
+                        slot = (
+                            int(raw_slot)
+                            if isinstance(raw_slot, int) and 10 <= raw_slot <= 59
+                            else target_slots[min(idx, len(target_slots) - 1)]
+                        )
+                        results.append(sanitize_and_validate_llm_payload(item, slot, prompt))
+                    if results:
+                        return results
+                return [sanitize_and_validate_llm_payload(llm_payload, target_slots[0], prompt)]
             except Exception:
                 # Fallback local seguro caso o LLM falhe ou retorne JSON inválido
                 pass
 
-        return self._synthesize_local_fallback(prompt, slot)
+        # Fallback local multi-slot (ex.: drive + clean nos slots 10 e 11)
+        text = prompt.lower()
+        wants_clean = any(k in text for k in ("clean", "limpo", "dedilhado"))
+        if len(target_slots) >= 2 and wants_clean:
+            drive_prompt = re.sub(r"\b(clean|limpo|dedilhado)\b", "", prompt, flags=re.IGNORECASE)
+            drive_res = self._synthesize_local_fallback(drive_prompt, target_slots[0])
+            clean_name = derive_patch_name(drive_prompt, "CUSTOM")[:6].strip() + " CLN"
+            clean_effects = [
+                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 20, "DECAY": 0}),
+                EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 5, "BOOST": 0, "TONE": 64, "VOL": 75}),
+                EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 52, "HI": 58, "LO": 50}),
+                EffectSlotInput(effect_id="CHORUS", enabled=True, params={"DEPTH": 36, "RATE": 24, "TONE": 5, "MIX": 36}),
+            ]
+            clean_cfg = PatchConfig(
+                slot=target_slots[1],
+                name=normalize_patch_name(clean_name, "CLEAN CLN "),
+                effects=clean_effects,
+            )
+            clean_res = (
+                clean_cfg,
+                f"Timbre Clean ({clean_cfg.name.strip()}) sintetizado para o slot {target_slots[1]}: TS_DRIVE leve + MS4X12 + CHORUS.",
+                ["1-0", "3-0", "3-3"],
+            )
+            return [drive_res, clean_res]
 
-    def execute(self, prompt: str, slot: int) -> dict[str, Any] | None:
-        matched = self.synthesize(prompt, slot)
-        if matched is None:
+        return [self._synthesize_local_fallback(prompt, s) for s in target_slots]
+
+    def synthesize(self, prompt: str, slot: int) -> tuple[PatchConfig, str, list[str]] | None:
+        results = self.synthesize_many(prompt, [slot])
+        return results[0] if results else None
+
+    def execute(
+        self,
+        prompt: str,
+        slot: int | None = None,
+        *,
+        active_slot: int | None = None,
+    ) -> dict[str, Any] | None:
+        resolved_active = active_slot if active_slot is not None else slot
+        if resolved_active is None:
+            resolved_active = self._bridge._active_slot
+        explicit_slots = extract_target_slots_from_prompt(prompt)
+        target_slots = explicit_slots if explicit_slots else [resolved_active]
+        synthesized = self.synthesize_many(prompt, target_slots)
+        if not synthesized:
             return None
 
-        config, summary, highlight_keys = matched
-        deploy_result = self._bridge.deploy_patch(config, dry_run=False)
-        frontend_patch = patch_config_to_frontend(config)
+        deploys: list[dict[str, Any]] = []
+        frontend_patches: list[dict[str, Any]] = []
+        summaries: list[str] = []
+        affected_slots: list[int] = []
+        first_highlights: list[str] = []
+
+        for idx, (config, explanation, highlight_keys) in enumerate(synthesized):
+            deploy_result = self._bridge.deploy_patch(config, dry_run=False)
+            deploys.append(deploy_result)
+            frontend_patches.append(patch_config_to_frontend(config))
+            affected_slots.append(config.slot)
+            summaries.append(f"Slot {config.slot} ('{config.name.strip()}'): {explanation}")
+            if idx == 0:
+                first_highlights = highlight_keys
+
+        combined_summary = f"{SKILL_LABEL} " + " | ".join(summaries)
         return {
             "status": "success",
-            "patch": frontend_patch,
-            "deploy": deploy_result,
-            "summary": summary,
-            "updatedParamKeys": highlight_keys,
+            "patch": frontend_patches[0],
+            "patches": frontend_patches,
+            "affected_slots": affected_slots,
+            "deploy": deploys[0],
+            "deploys": deploys,
+            "summary": combined_summary,
+            "updatedParamKeys": first_highlights,
         }

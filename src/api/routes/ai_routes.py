@@ -52,6 +52,17 @@ async def run_ai_prompt(body: AiPromptRequest) -> dict[str, Any]:
                     "payload": {"slotNumber": cleared_slot, "name": "EMPTY     "},
                 }
             )
+    elif route_res.operation == "generate_tone" and route_res.status == "success":
+        for written_patch in route_res.payload.get("patches", []):
+            await ws_manager.broadcast(
+                {
+                    "type": "FLASH_SAVED",
+                    "payload": {
+                        "slotNumber": written_patch["slotNumber"],
+                        "name": written_patch["name"],
+                    },
+                }
+            )
 
     if route_res.updated_patch is not None:
         await ws_manager.broadcast(

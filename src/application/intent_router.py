@@ -181,14 +181,23 @@ class IntentRouter:
                 )
 
         # Prioridade 2: Engenharia de Timbre (somente se explícito)
-        tone_res = self._tone_uc.execute(prompt, target_slot)
+        try:
+            tone_res = self._tone_uc.execute(prompt, target_slot)
+        except ValueError as exc:
+            return IntentRouteResult(
+                status="error",
+                operation="generate_tone",
+                summary=str(exc),
+                payload={"status": "error", "message": str(exc)},
+                affected_slots=[],
+            )
         if tone_res is not None:
             return IntentRouteResult(
                 status="success",
                 operation="generate_tone",
                 summary=tone_res["summary"],
                 payload=tone_res,
-                affected_slots=[target_slot],
+                affected_slots=tone_res.get("affected_slots", [target_slot]),
                 updated_patch=tone_res["patch"],
                 updated_param_keys=tone_res["updatedParamKeys"],
             )
