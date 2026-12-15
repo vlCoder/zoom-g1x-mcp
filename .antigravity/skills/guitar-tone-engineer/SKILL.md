@@ -31,6 +31,7 @@ A soma do `dsp_cost` dos módulos escolhidos **NUNCA** pode ultrapassar **100%**
 | `MS4X12` | `CABINET` | `22%` | `MIC` (`0..1`, `1`), `D57_D421` (`0..100`, `50`), `HI` (`0..100`, `55`), `LO` (`0..100`, `52`) |
 | `CHORUS` | `MODULATION` | `12%` | `DEPTH` (`0..100`, `35`), `RATE` (`1..50`, `25`), `TONE` (`0..10`, `5`), `MIX` (`0..100`, `35`) |
 | `ANALOG_DELAY` | `DELAY_REVERB` | `16%` | `TIME` (`1..3000`, `320`), `F_B` (`0..100`, `30`), `MIX` (`0..100`, `25`), `TAIL` (`0..1`, `1`) |
+| `GT_GEQ7` | `DYNAMICS` | `9%` | `100Hz`..`6.4kHz` (`-12..12`, `0`), `VOL` (`0..100`, `80`) — Equalizador Gráfico 7 Bandas (Boss GE-7) |
 
 ---
 
@@ -47,6 +48,10 @@ A soma do `dsp_cost` dos módulos escolhidos **NUNCA** pode ultrapassar **100%**
 - **High-Gain / Moderno / Pesado:** `ZNR` firme + `TS_DRIVE` como filtro de graves/mid-boost (`GAIN: 0–15`, `TONE: 68–75`, `VOL: 78–82`) empurrando `RECTI_ORG` (`MODE: 1`, `GAIN: 65–85`, `BASS: 40–50`) + `MS4X12`.
 - **Fuzz / Parede Sonora / Psicodélico:** `ZNR` + `NYC_MUFF` (`SUSTAIN: 70–90`, `BAL: 100`, `VOL: 76–80`) empurrando `MS_800` com médios elevados (`MID >= 70`) para compensar o *mid-scoop* natural do fuzz + `MS4X12`.
 - **Modulação & Espaço (`CHORUS` / `ANALOG_DELAY`):** Posicione **após** o `MS4X12` (slots finais). Use `CHORUS` para largura estéreo, shimmer limpo ou atmosferas; use `ANALOG_DELAY` (`TAIL: 1`) para profundidade, solos ou ambiências espaciais.
+- **Escultura Tonal com `GT_GEQ7` (Equalizador Gráfico 7 Bandas):**
+  - **Aumentar médios / cortar na mix:** `+3` a `+5` em `800Hz` e `1.6kHz`, corte leve (`-2`) em `200Hz` e `6.4kHz`.
+  - **Domar agudos ásperos:** `-3` a `-6` em `3.2kHz` e `6.4kHz`.
+  - **Timbre sertanejo / country / clean estalado:** leve corte em `400Hz` (`-2`), realce em `1.6kHz`/`3.2kHz` (`+2` a `+3`) e controle de graves em `100Hz`.
 
 ### Regra de Nomeação do Patch
 - Gere `patch_name` com **exatamente 10 caracteres ASCII maiúsculos** (preenchido com espaços à direita), refletindo diretamente o pedido do usuário (artista, música ou textura solicitada).

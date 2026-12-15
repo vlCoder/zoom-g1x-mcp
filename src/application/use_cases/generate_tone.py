@@ -93,6 +93,11 @@ _TONE_TRIGGER_KEYWORDS = (
     "rock",
     "indie",
     "shoegaze",
+    "sertanejo",
+    "country",
+    "blues",
+    "jazz",
+    "pop",
     "chorus",
     "delay",
     "drive",
@@ -100,12 +105,35 @@ _TONE_TRIGGER_KEYWORDS = (
     "distortion",
     "distorção",
     "distorcao",
-    "90s",
+    "equalizador",
+    "eq",
+    "geq",
+    "bandas",
+    "amplificador",
+    "amp",
+    "jcm800",
+    "jcm 800",
+    "marshall",
+    "rectifier",
     "recti",
     "ms 800",
     "ms_800",
     "tube screamer",
     "ts_drive",
+    "médio",
+    "medio",
+    "médios",
+    "medios",
+    "agudo",
+    "agudos",
+    "grave",
+    "graves",
+    "ganho",
+    "gain",
+    "volume",
+    "pedal",
+    "efeito",
+    "90s",
     "drop d",
     "drop c",
 )
@@ -316,7 +344,10 @@ def validate_target_slots(slots: list[int]) -> list[int]:
 
 
 def _call_gemini_json(
-    prompt: str, skill_text: str, target_slots: list[int] | None = None
+    prompt: str,
+    skill_text: str,
+    target_slots: list[int] | None = None,
+    current_patch_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Consulta o Google Gemini (google-genai) retornando JSON estruturado guiado pela SKILL.md."""
     from google import genai
@@ -329,6 +360,19 @@ def _call_gemini_json(
     slots_hint = (
         f"Slots alvo solicitados pelo usuário: {target_slots}.\n"
         if target_slots
+        else ""
+    )
+    state_block = (
+        f"CURRENT_PATCH_STATE (slot ativo atual na Zoom G1X Four):\n"
+        f"{json.dumps(current_patch_state, ensure_ascii=False)}\n\n"
+        "REGRAS DE MODO:\n"
+        "- MODO EDIÇÃO INCREMENTAL: se o pedido for uma alteração pontual no timbre atual "
+        "(ex.: trocar o amplificador por JCM800/MS_800, adicionar GT_GEQ7 subindo médios, "
+        "tirar agudo, ajustar ganho), PRESERVE os demais pedais e knobs do CURRENT_PATCH_STATE "
+        "e aplique apenas a mudança solicitada (máx. 5 efeitos, DSP <= 100%).\n"
+        "- MODO CRIAÇÃO LIVRE: se o pedido for criar um timbre novo para qualquer gênero ou artista "
+        "(rock, sertanejo, country, blues, metal, pop, etc.), sintetize uma cadeia original seguindo a SKILL.md.\n"
+        if current_patch_state is not None
         else ""
     )
     if target_slots and len(target_slots) > 1:
@@ -346,7 +390,7 @@ def _call_gemini_json(
             '"explanation": "Resumo técnico curto em português."}'
         )
 
-    user_instruction = f"Pedido do guitarrista: {prompt}\n{slots_hint}\n{schema_hint}"
+    user_instruction = f"Pedido do guitarrista: {prompt}\n{slots_hint}{state_block}\n{schema_hint}"
 
     response = client.models.generate_content(
         model=model_name,
@@ -443,8 +487,17 @@ class GenerateToneUseCase:
             ["1-0", "2-2", "2-5", "2-6"],
         )
 
+    def _read_current_patch_state(self, slot: int) -> dict[str, Any] | None:
+        try:
+            return self._bridge.read_flash_patch(slot)
+        except Exception:
+            return None
+
     def synthesize_many(
-        self, prompt: str, target_slots: list[int]
+        self,
+        prompt: str,
+        target_slots: list[int],
+        current_patch_state: dict[str, Any] | None = None,
     ) -> list[tuple[PatchConfig, str, list[str]]] | None:
         if not self.is_tone_request(prompt):
             return None
@@ -456,7 +509,9 @@ class GenerateToneUseCase:
 
         synthesizer = self._llm_synthesizer
         if synthesizer is None and api_key:
-            synthesizer = lambda p, s: _call_gemini_json(p, s, target_slots)
+            synthesizer = lambda p, s: _call_gemini_json(
+                p, s, target_slots, current_patch_state
+            )
 
         if synthesizer is not None:
             try:
@@ -523,7 +578,10 @@ class GenerateToneUseCase:
             resolved_active = self._bridge._active_slot
         explicit_slots = extract_target_slots_from_prompt(prompt)
         target_slots = explicit_slots if explicit_slots else [resolved_active]
-        synthesized = self.synthesize_many(prompt, target_slots)
+        current_state = self._read_current_patch_state(resolved_active)
+        synthesized = self.synthesize_many(
+            prompt, target_slots, current_patch_state=current_state
+        )
         if not synthesized:
             return None
 

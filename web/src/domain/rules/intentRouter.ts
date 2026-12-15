@@ -160,7 +160,7 @@ export function parseSlotManagementIntent(prompt: string): SlotManagementIntent 
  * (band, song, or guitar effect/parameter adjustment). Prevents destructive fallback.
  */
 export function isExplicitTonePrompt(prompt: string): boolean {
-  return /\b(foo|fighters|monkey|wrench|everlong|siamese|pumpkins|muff|blink|yellowcard|ocean|nirvana|metallica|oasis|deftones|pearl|samiam|grunge|punk|metal|hardcore|rock|indie|shoegaze|90s|estilo|banda|música|musica|timbre|tone|ganho|gain|fuzz|drive|overdrive|distortion|distorção|distorcao|delay|chorus|reverb|clean|limpo|solo|riff|amp|pedal|knob|grave|agudo|médio|medio)\b/i.test(
+  return /\b(foo|fighters|monkey|wrench|everlong|siamese|pumpkins|muff|blink|yellowcard|ocean|nirvana|metallica|oasis|deftones|pearl|samiam|grunge|punk|metal|hardcore|rock|indie|shoegaze|sertanejo|country|blues|jazz|pop|90s|estilo|banda|música|musica|timbre|tone|ganho|gain|fuzz|drive|overdrive|distortion|distorção|distorcao|delay|chorus|reverb|clean|limpo|crunch|solo|riff|amp|amplificador|jcm800|marshall|rectifier|equalizador|eq|geq|bandas|pedal|knob|grave|graves|agudo|agudos|médio|medio|médios|medios)\b/i.test(
     prompt,
   )
 }

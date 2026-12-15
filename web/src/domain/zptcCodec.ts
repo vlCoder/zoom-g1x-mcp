@@ -155,6 +155,23 @@ const EFFECTS_CATALOG: Record<string, CatalogEffectSpec> = {
       { name: 'TAIL', min: 0, max: 1, defaultValue: 1, index: 3 },
     ],
   },
+  GT_GEQ7: {
+    id: 'GT_GEQ7',
+    zoomName: 'GT GEQ7',
+    zoomId: 0x02000010,
+    category: 'DYNAMICS',
+    dspCost: 9,
+    params: [
+      { name: '100Hz', min: -12, max: 12, defaultValue: 0, index: 0 },
+      { name: '200Hz', min: -12, max: 12, defaultValue: 0, index: 1 },
+      { name: '400Hz', min: -12, max: 12, defaultValue: 0, index: 2 },
+      { name: '800Hz', min: -12, max: 12, defaultValue: 0, index: 3 },
+      { name: '1.6kHz', min: -12, max: 12, defaultValue: 0, index: 4 },
+      { name: '3.2kHz', min: -12, max: 12, defaultValue: 0, index: 5 },
+      { name: '6.4kHz', min: -12, max: 12, defaultValue: 0, index: 6 },
+      { name: 'VOL', min: 0, max: 100, defaultValue: 80, index: 7 },
+    ],
+  },
 }
 
 const CATALOG_BY_ZOOM_ID = new Map<number, CatalogEffectSpec>(
@@ -315,7 +332,8 @@ export function serializePatchToZptc(patch: PatchConfig): Uint8Array {
         const found = slotCfg.parameters.find(
           (p) => Number(p.id) === pSpec.index || p.name === pSpec.name,
         )
-        paramValues[pSpec.index] = found ? found.value : pSpec.defaultValue
+        const rawVal = found ? found.value : pSpec.defaultValue
+        paramValues[pSpec.index] = pSpec.min < 0 ? rawVal - pSpec.min : rawVal
       }
     } else {
       for (const param of slotCfg.parameters) {
@@ -464,14 +482,19 @@ export function parseZptcToPatch(
 
     const spec = CATALOG_BY_ZOOM_ID.get(zoomId)
     if (spec) {
-      const parameters: EffectParameter[] = spec.params.map((p) => ({
-        id: String(p.index),
-        name: p.name,
-        value: p.index < rawParams.length ? rawParams[p.index] : p.defaultValue,
-        min: p.min,
-        max: p.max,
-        defaultValue: p.defaultValue,
-      }))
+      const parameters: EffectParameter[] = spec.params.map((p) => {
+        const rawVal = p.index < rawParams.length ? rawParams[p.index] : p.defaultValue
+        const decodedVal =
+          p.index < rawParams.length && p.min < 0 ? rawVal + p.min : rawVal
+        return {
+          id: String(p.index),
+          name: p.name,
+          value: decodedVal,
+          min: p.min,
+          max: p.max,
+          defaultValue: p.defaultValue,
+        }
+      })
       effects.push({
         slotIndex: slotIdx as ChainSlotIndex,
         effectId: spec.id,

@@ -135,4 +135,21 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="TAIL", min_val=0, max_val=1, default=1, index=3),  # 0=OFF, 1=ON
         ],
     ),
+    "GT_GEQ7": EffectSpec(
+        id="GT_GEQ7",
+        zoom_name="GT GEQ7",
+        zoom_id=0x02000010,
+        category="DYNAMICS",
+        dsp_cost=9,
+        params=[
+            ParamSpec(name="100Hz", min_val=-12, max_val=12, default=0, index=0),
+            ParamSpec(name="200Hz", min_val=-12, max_val=12, default=0, index=1),
+            ParamSpec(name="400Hz", min_val=-12, max_val=12, default=0, index=2),
+            ParamSpec(name="800Hz", min_val=-12, max_val=12, default=0, index=3),
+            ParamSpec(name="1.6kHz", min_val=-12, max_val=12, default=0, index=4),
+            ParamSpec(name="3.2kHz", min_val=-12, max_val=12, default=0, index=5),
+            ParamSpec(name="6.4kHz", min_val=-12, max_val=12, default=0, index=6),
+            ParamSpec(name="VOL", min_val=0, max_val=100, default=80, index=7),
+        ],
+    ),
 }

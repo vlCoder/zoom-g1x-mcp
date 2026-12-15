@@ -81,6 +81,15 @@ const CUSTOM_EFFECT_SKINS: Record<string, PedalSkin> = {
     ledColor: '#EF4444',
     knobColor: '#111827',
   },
+  GT_GEQ7: {
+    bodyBg: '#E4E4E7',
+    bodyBorderLight: '#FAFAFA',
+    bodyBorderDark: '#71717A',
+    accentPanelBg: '#18181B',
+    labelColor: '#38BDF8',
+    ledColor: '#EF4444',
+    knobColor: '#27272A',
+  },
 }
 
 export function resolvePedalSkin(

@@ -349,6 +349,107 @@ def test_explicit_slot_parsing_and_multi_slot_generation(memory_bridge):
         assert deployed[0][0] == 23
 
 
+def test_gt_geq7_sysex_roundtrip_and_conversational_editing(memory_bridge):
+    from application.use_cases.generate_tone import GenerateToneUseCase
+
+    bridge, _mem, _writes = memory_bridge
+
+    # 1) GT_GEQ7 com boost em 800Hz (+4) e 1.6kHz (+5) e cortes negativos (-2) -> round-trip binário PTCF/SysEx 0x45
+    geq_cfg = PatchConfig(
+        slot=50,
+        name="MID BOOST ",
+        effects=[
+            EffectSlotInput(
+                effect_id="GT_GEQ7",
+                enabled=True,
+                params={
+                    "100Hz": 0,
+                    "200Hz": -2,
+                    "400Hz": 0,
+                    "800Hz": 4,
+                    "1.6kHz": 5,
+                    "3.2kHz": 0,
+                    "6.4kHz": -2,
+                    "VOL": 80,
+                },
+            )
+        ],
+    )
+    pkt, _bank, _loc = bridge._build_flash_upload_packet(50, build_zptc_binary(geq_cfg))
+    assert pkt[3] == 0x45 and len(pkt) == 886
+    decoded = parse_ptcf_binary(decode_7bit(pkt[12:881]), 50)
+    assert decoded["effects"][0]["effectId"] == "GT_GEQ7"
+    geq_params = {p["name"]: p["value"] for p in decoded["effects"][0]["parameters"]}
+    assert geq_params["800Hz"] == 4
+    assert geq_params["1.6kHz"] == 5
+    assert geq_params["200Hz"] == -2
+    assert geq_params["6.4kHz"] == -2
+    assert geq_params["VOL"] == 80
+
+    # 2) "Troque o amplificador por um JCM800" -> NÃO cai em swap, preserva demais pedais e troca só RECTI_ORG -> MS_800
+    current_slot_17 = {
+        "slotNumber": 17,
+        "name": "OCEAN AVE ",
+        "effects": [
+            {"slotIndex": 0, "effectId": "ZNR", "bypassed": False, "parameters": []},
+            {"slotIndex": 1, "effectId": "TS_DRIVE", "bypassed": False, "parameters": []},
+            {"slotIndex": 2, "effectId": "RECTI_ORG", "bypassed": False, "parameters": []},
+            {"slotIndex": 3, "effectId": "MS4X12", "bypassed": False, "parameters": []},
+        ],
+    }
+
+    def fake_incremental_llm(prompt: str, _skill: str) -> dict:
+        assert "jcm800" in prompt.lower()
+        return {
+            "patch_name": "OCEAN 800 ",
+            "effects": [
+                {"effect_id": "ZNR", "enabled": True, "params": {"THRSH": 30}},
+                {"effect_id": "TS_DRIVE", "enabled": True, "params": {"GAIN": 8, "VOL": 75}},
+                {"effect_id": "MS_800", "enabled": True, "params": {"GAIN": 60, "MID": 72, "VOL": 78}},
+                {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1}},
+            ],
+            "explanation": "Substituído apenas RECTI_ORG por MS_800 mantendo ZNR, TS_DRIVE e MS4X12.",
+        }
+
+    router = IntentRouter(bridge)
+    router._tone_uc = GenerateToneUseCase(bridge, llm_synthesizer=fake_incremental_llm)
+    with patch.object(bridge, "read_flash_patch", return_value=current_slot_17):
+        res_swap_amp = router.route("Troque o amplificador por um JCM800", active_slot=17)
+        assert res_swap_amp.status == "success"
+        assert res_swap_amp.operation == "generate_tone"
+        assert [e["effectId"] for e in res_swap_amp.updated_patch["effects"]] == [
+            "ZNR",
+            "TS_DRIVE",
+            "MS_800",
+            "MS4X12",
+        ]
+
+    # 3) "Crie um timbre do Rio Negro e Solimões" -> roteia para Gemini sem cair em "Comando não reconhecido"
+    def fake_sertanejo_llm(prompt: str, _skill: str) -> dict:
+        assert "rio negro" in prompt.lower()
+        return {
+            "patch_name": "RIONEGRO  ",
+            "effects": [
+                {"effect_id": "TS_DRIVE", "enabled": True, "params": {"GAIN": 6, "VOL": 76}},
+                {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1}},
+                {
+                    "effect_id": "GT_GEQ7",
+                    "enabled": True,
+                    "params": {"400Hz": -2, "1.6kHz": 3, "3.2kHz": 2, "VOL": 80},
+                },
+                {"effect_id": "CHORUS", "enabled": True, "params": {"DEPTH": 28, "MIX": 28}},
+            ],
+            "explanation": "Clean estalado sertanejo com GT_GEQ7 e chorus sutil.",
+        }
+
+    router._tone_uc = GenerateToneUseCase(bridge, llm_synthesizer=fake_sertanejo_llm)
+    res_sertanejo = router.route("Crie um timbre do Rio Negro e Solimões", active_slot=15)
+    assert res_sertanejo.status == "success"
+    assert res_sertanejo.operation == "generate_tone"
+    assert res_sertanejo.updated_patch["name"] == "RIONEGRO  "
+    assert "GT_GEQ7" in [e["effectId"] for e in res_sertanejo.updated_patch["effects"]]
+
+
 def test_src_api_entrypoint_compatibility():
     from src.api import app
 

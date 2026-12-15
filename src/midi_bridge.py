@@ -109,7 +109,10 @@ def build_zptc_binary(patch: PatchConfig) -> bytes:
 
             param_values = [0] * 8
             for p_spec in spec.params:
-                param_values[p_spec.index] = slot_cfg.params[p_spec.name]
+                raw_val = slot_cfg.params[p_spec.name]
+                # Parâmetros com faixa negativa (ex.: -12..12 do GT_GEQ7) são armazenados com offset no EDTB
+                encoded_val = raw_val - p_spec.min_val if p_spec.min_val < 0 else raw_val
+                param_values[p_spec.index] = encoded_val
 
             edtb_buf.extend(_pack_edtb_entry(spec.zoom_id, slot_cfg.enabled, param_values))
         else:
@@ -193,7 +196,11 @@ def parse_ptcf_binary(raw: bytes, slot_number: int) -> dict[str, Any]:
                     {
                         "id": str(p.index),
                         "name": p.name,
-                        "value": raw_params[p.index] if p.index < len(raw_params) else p.default,
+                        "value": (
+                            (raw_params[p.index] + p.min_val if p.min_val < 0 else raw_params[p.index])
+                            if p.index < len(raw_params)
+                            else p.default
+                        ),
                         "min": p.min_val,
                         "max": p.max_val,
                         "defaultValue": p.default,
