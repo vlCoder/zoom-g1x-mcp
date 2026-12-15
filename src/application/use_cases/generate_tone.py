@@ -197,6 +197,11 @@ def sanitize_and_validate_llm_payload(
             except (TypeError, ValueError):
                 num_val = p_spec.default
             clamped = max(p_spec.min_val, min(p_spec.max_val, num_val))
+            enabled_flag = bool(item.get("enabled", True))
+            if enabled_flag and spec.category in ("DRIVE", "AMP") and p_spec.name == "VOL":
+                clamped = max(70, min(85, clamped))
+            if enabled_flag and spec.category == "AMP" and p_spec.name == "GAIN":
+                clamped = max(45, clamped)
             clamped_params[p_spec.name] = clamped
             if p_spec.name in raw_params and len(highlight_keys) < 6:
                 highlight_keys.append(f"{slot_idx}-{p_spec.index}")
@@ -318,7 +323,7 @@ def _call_gemini_json(
     from google.genai import types
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     client = genai.Client(api_key=api_key)
 
     slots_hint = (
