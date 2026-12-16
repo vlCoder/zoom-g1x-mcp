@@ -135,10 +135,23 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
             ParamSpec(name="TAIL", min_val=0, max_val=1, default=1, index=3),  # 0=OFF, 1=ON
         ],
     ),
+    "AUTO_WAH": EffectSpec(
+        id="AUTO_WAH",
+        zoom_name="AutoWah",
+        zoom_id=0x02000010,
+        category="MODULATION",
+        dsp_cost=10,
+        params=[
+            ParamSpec(name="MODE", min_val=0, max_val=1, default=0, index=0),
+            ParamSpec(name="SENSE", min_val=1, max_val=10, default=5, index=1),
+            ParamSpec(name="RESO", min_val=0, max_val=10, default=5, index=2),
+            ParamSpec(name="LEVEL", min_val=0, max_val=100, default=80, index=3),
+        ],
+    ),
     "GT_GEQ7": EffectSpec(
         id="GT_GEQ7",
         zoom_name="GT GEQ7",
-        zoom_id=0x02000010,
+        zoom_id=0x02000051,
         category="DYNAMICS",
         dsp_cost=9,
         params=[

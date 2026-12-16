@@ -155,10 +155,23 @@ const EFFECTS_CATALOG: Record<string, CatalogEffectSpec> = {
       { name: 'TAIL', min: 0, max: 1, defaultValue: 1, index: 3 },
     ],
   },
+  AUTO_WAH: {
+    id: 'AUTO_WAH',
+    zoomName: 'AutoWah',
+    zoomId: 0x02000010,
+    category: 'MODULATION',
+    dspCost: 10,
+    params: [
+      { name: 'MODE', min: 0, max: 1, defaultValue: 0, index: 0 },
+      { name: 'SENSE', min: 1, max: 10, defaultValue: 5, index: 1 },
+      { name: 'RESO', min: 0, max: 10, defaultValue: 5, index: 2 },
+      { name: 'LEVEL', min: 0, max: 100, defaultValue: 80, index: 3 },
+    ],
+  },
   GT_GEQ7: {
     id: 'GT_GEQ7',
     zoomName: 'GT GEQ7',
-    zoomId: 0x02000010,
+    zoomId: 0x02000051,
     category: 'DYNAMICS',
     dspCost: 9,
     params: [
