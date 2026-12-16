@@ -480,6 +480,55 @@ def test_dual_slot_inference_and_musical_naming_without_explicit_slots(memory_br
         assert deployed[1][2] == ["MS_800", "MS4X12", "CHORUS"]
 
 
+def test_gemini_retry_and_cloud_model_fallback_on_503(memory_bridge):
+    import json as _json
+    from types import SimpleNamespace
+    from application.use_cases import generate_tone as gt_mod
+
+    bridge, _mem, _writes = memory_bridge
+    called_models: list[str] = []
+
+    class FakeModels:
+        def generate_content(self, model: str, contents: str, config: object):
+            called_models.append(model)
+            if len(called_models) == 1:
+                raise RuntimeError("503 UNAVAILABLE: This model is currently experiencing high demand.")
+            return SimpleNamespace(
+                text=_json.dumps(
+                    {
+                        "patch_name": "TOYPAJ DRV",
+                        "effects": [
+                            {"effect_id": "ZNR", "enabled": True, "params": {"THRSH": 30}},
+                            {"effect_id": "TS_DRIVE", "enabled": True, "params": {"GAIN": 12, "VOL": 78}},
+                            {"effect_id": "RECTI_ORG", "enabled": True, "params": {"GAIN": 66, "MID": 72, "VOL": 78}},
+                            {"effect_id": "MS4X12", "enabled": True, "params": {"MIC": 1}},
+                            {"effect_id": "GT_GEQ7", "enabled": True, "params": {"800Hz": 3, "1.6kHz": 3, "6.4kHz": -2, "VOL": 80}},
+                        ],
+                        "explanation": "Timbre sintetizado em nuvem após retry no gemini-3.5-flash.",
+                    }
+                )
+            )
+
+    class FakeClient:
+        def __init__(self, api_key: str) -> None:
+            self.models = FakeModels()
+
+    with (
+        patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key", "GEMINI_MODEL": "gemini-3.5-flash-lite"}, clear=False),
+        patch("google.genai.Client", FakeClient),
+        patch.object(gt_mod.time, "sleep", return_value=None) as mock_sleep,
+        patch.object(bridge, "deploy_patch", return_value={"status": "success"}),
+    ):
+        uc = gt_mod.GenerateToneUseCase(bridge)
+        res = uc.execute("crie um timbre estilo Blink 182 TOYPAJ", active_slot=15)
+        assert res is not None
+        assert called_models == ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+        mock_sleep.assert_called_once_with(1.5)
+        assert "modo local" not in res["summary"].lower()
+        assert "Fallback local" not in res["summary"]
+        assert res["patch"]["name"] == "TOYPAJ DRV"
+
+
 def test_src_api_entrypoint_compatibility():
     from src.api import app
 

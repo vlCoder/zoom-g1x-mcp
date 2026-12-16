@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any, Callable
@@ -424,18 +425,27 @@ def validate_target_slots(slots: list[int]) -> list[int]:
     return slots
 
 
+def _is_retryable_gemini_error(exc: Exception) -> bool:
+    """Identifica erros transitórios da API Gemini (503 UNAVAILABLE / 429 RESOURCE_EXHAUSTED)."""
+    code = getattr(exc, "code", None)
+    if code in (429, 503):
+        return True
+    msg = str(exc).upper()
+    return any(tok in msg for tok in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED"))
+
+
 def _call_gemini_json(
     prompt: str,
     skill_text: str,
     target_slots: list[int] | None = None,
     current_patch_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Consulta o Google Gemini (google-genai) retornando JSON estruturado guiado pela SKILL.md."""
+    """Consulta o Google Gemini (google-genai) com retry/backoff e fallback de modelo em nuvem."""
     from google import genai
     from google.genai import types
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     client = genai.Client(api_key=api_key)
 
     slots_hint = (
@@ -473,19 +483,36 @@ def _call_gemini_json(
 
     user_instruction = f"Pedido do guitarrista: {prompt}\n{slots_hint}{state_block}\n{schema_hint}"
 
-    response = client.models.generate_content(
-        model=model_name,
-        contents=user_instruction,
-        config=types.GenerateContentConfig(
-            system_instruction=skill_text,
-            response_mime_type="application/json",
-            temperature=0.4,
-        ),
-    )
-    raw_text = (response.text or "").strip()
-    if raw_text.startswith("```"):
-        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
-    return json.loads(raw_text)
+    attempts: list[tuple[str, float]] = [
+        (primary_model, 0.0),
+        ("gemini-3.5-flash", 1.5),
+        ("gemini-3.5-flash-lite", 2.5),
+    ]
+    last_exc: Exception | None = None
+    for model_name, delay_sec in attempts:
+        if delay_sec > 0:
+            time.sleep(delay_sec)
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=user_instruction,
+                config=types.GenerateContentConfig(
+                    system_instruction=skill_text,
+                    response_mime_type="application/json",
+                    temperature=0.4,
+                ),
+            )
+            raw_text = (response.text or "").strip()
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.DOTALL).strip()
+            return json.loads(raw_text)
+        except Exception as exc:
+            last_exc = exc
+            if not _is_retryable_gemini_error(exc):
+                raise
+
+    assert last_exc is not None
+    raise last_exc
 
 
 class GenerateToneUseCase:
