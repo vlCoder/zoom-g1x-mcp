@@ -15,18 +15,29 @@ _SKILL_CANDIDATE_PATHS = (
 )
 
 _NAME_STOPWORDS = {
+    "eu",
+    "voce",
+    "que",
+    "quero",
+    "queria",
+    "preciso",
+    "gostaria",
+    "pode",
+    "poderia",
     "crie",
     "criar",
     "faca",
     "faz",
+    "fazer",
     "gera",
     "gerar",
     "gere",
     "monte",
     "montar",
-    "quero",
     "um",
     "uma",
+    "uns",
+    "umas",
     "o",
     "a",
     "os",
@@ -45,18 +56,29 @@ _NAME_STOPWORDS = {
     "pra",
     "em",
     "com",
+    "sem",
     "por",
     "ao",
+    "aos",
+    "e",
+    "ou",
+    "tambem",
     "igual",
     "estilo",
     "tipo",
     "parecido",
     "inspirado",
+    "usando",
+    "skill",
     "timbre",
+    "timbres",
     "tone",
     "som",
+    "sons",
     "patch",
+    "patches",
     "preset",
+    "presets",
     "guitarra",
     "musica",
     "song",
@@ -66,8 +88,25 @@ _NAME_STOPWORDS = {
     "banda",
     "artista",
     "slot",
+    "slots",
     "novo",
     "nova",
+    "alto",
+    "ganho",
+    "gain",
+    "drive",
+    "distorcao",
+    "limpo",
+    "limpos",
+    "clean",
+    "modulacao",
+    "modulacoes",
+    "efeito",
+    "efeitos",
+    "grave",
+    "gravar",
+    "salve",
+    "salvar",
 }
 
 _TONE_TRIGGER_KEYWORDS = (
@@ -174,10 +213,19 @@ def normalize_patch_name(raw_name: str, fallback: str = "CUSTOM TNE") -> str:
 
 
 def derive_patch_name(prompt: str, fallback: str = "CUSTOM TNE") -> str:
-    """Deriva um nome ASCII de 10 caracteres a partir do pedido do usuário."""
+    """Deriva um nome ASCII de 10 caracteres a partir da música/artista citado no prompt."""
     normalized = unicodedata.normalize("NFKD", prompt)
     ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
-    tokens = re.findall(r"[A-Za-z0-9]+", ascii_text)
+
+    # Prioriza trecho após âncoras explícitas como "da musica X", "estilo X", "banda X"
+    anchor = re.search(
+        r"\b(?:da\s+musica|na\s+musica|musica|estilo|banda|artista)\s+([A-Za-z0-9][A-Za-z0-9\s'-]{1,40})",
+        ascii_text,
+        re.IGNORECASE,
+    )
+    source_text = anchor.group(1) if anchor else ascii_text
+
+    tokens = re.findall(r"[A-Za-z0-9]+", source_text)
     meaningful = [
         tok.upper()
         for tok in tokens
@@ -186,6 +234,39 @@ def derive_patch_name(prompt: str, fallback: str = "CUSTOM TNE") -> str:
     if not meaningful:
         return normalize_patch_name(fallback, fallback)
     return normalize_patch_name(" ".join(meaningful), fallback)
+
+
+def wants_dual_tone(prompt: str) -> bool:
+    """Detecta pedido simultâneo de timbre com ganho/drive + timbre limpo/clean."""
+    text = prompt.lower()
+    has_clean = any(k in text for k in ("clean", "limpo", "limpos", "dedilhado"))
+    has_drive = any(
+        k in text
+        for k in (
+            "alto ganho",
+            "high gain",
+            "high-gain",
+            "drive",
+            "distorção",
+            "distorcao",
+            "pesado",
+            "crunch",
+            "também",
+            "tambem",
+        )
+    )
+    return has_clean and has_drive
+
+
+def infer_dual_target_slots(active_slot: int) -> list[int]:
+    """Atribui [active_slot, active_slot + 1] evitando invadir o slot reservado 50."""
+    first = max(10, min(59, active_slot))
+    second = first + 1
+    if second == 50:
+        second = 51
+    if second > 59:
+        second = first - 1
+    return [first, second]
 
 
 def sanitize_and_validate_llm_payload(
@@ -419,6 +500,7 @@ class GenerateToneUseCase:
         bridge: ZoomMidiBridge,
         llm_synthesizer: Callable[[str, str], dict[str, Any]] | None = None,
     ) -> None:
+        _load_dotenv_if_present()
         self._bridge = bridge
         self._llm_synthesizer = llm_synthesizer
 
@@ -435,18 +517,17 @@ class GenerateToneUseCase:
         text = prompt.lower()
         patch_name = derive_patch_name(prompt, "CUSTOM TNE")
 
-        if any(k in text for k in ("clean", "limpo", "dedilhado", "arpejo", "indie")):
+        if any(k in text for k in ("clean", "limpo", "limpos", "dedilhado", "arpejo", "indie")):
             effects = [
-                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 20, "DECAY": 0}),
-                EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 5, "BOOST": 0, "TONE": 64, "VOL": 75}),
+                EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 0, "BASS": 48, "MID": 62, "TREBLE": 66, "PRES": 54, "GAIN": 45, "VOL": 76}),
                 EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 52, "HI": 58, "LO": 50}),
                 EffectSlotInput(effect_id="CHORUS", enabled=True, params={"DEPTH": 36, "RATE": 24, "TONE": 5, "MIX": 36}),
                 EffectSlotInput(effect_id="ANALOG_DELAY", enabled=True, params={"TIME": 340, "F_B": 30, "MIX": 24, "TAIL": 1}),
             ]
             return (
                 PatchConfig(slot=slot, name=patch_name, effects=effects),
-                f"Timbre Clean ({patch_name.strip()}) sintetizado em modo local: TS_DRIVE leve + MS4X12 + CHORUS + ANALOG_DELAY.",
-                ["1-0", "3-0", "3-3", "4-0", "4-2"],
+                f"Timbre Clean ({patch_name.strip()}) sintetizado em modo local: MS_800 (INPUT 0, GAIN 45) + MS4X12 + CHORUS + ANALOG_DELAY.",
+                ["0-5", "2-0", "2-3", "3-0", "3-2"],
             )
 
         if any(k in text for k in ("fuzz", "muff", "shoegaze")):
@@ -513,6 +594,7 @@ class GenerateToneUseCase:
                 p, s, target_slots, current_patch_state
             )
 
+        llm_error_note = ""
         if synthesizer is not None:
             try:
                 llm_payload = synthesizer(prompt, skill_text)
@@ -531,36 +613,44 @@ class GenerateToneUseCase:
                     if results:
                         return results
                 return [sanitize_and_validate_llm_payload(llm_payload, target_slots[0], prompt)]
-            except Exception:
-                # Fallback local seguro caso o LLM falhe ou retorne JSON inválido
-                pass
+            except Exception as exc:
+                llm_error_note = f"[Fallback local — erro Gemini: {type(exc).__name__}: {str(exc)[:140]}] "
 
-        # Fallback local multi-slot (ex.: drive + clean nos slots 10 e 11)
+        # Fallback local multi-slot (ex.: drive + clean nos slots [active, active+1] ou explícitos)
         text = prompt.lower()
-        wants_clean = any(k in text for k in ("clean", "limpo", "dedilhado"))
+        wants_clean = any(k in text for k in ("clean", "limpo", "limpos", "dedilhado"))
         if len(target_slots) >= 2 and wants_clean:
-            drive_prompt = re.sub(r"\b(clean|limpo|dedilhado)\b", "", prompt, flags=re.IGNORECASE)
-            drive_res = self._synthesize_local_fallback(drive_prompt, target_slots[0])
-            clean_name = derive_patch_name(drive_prompt, "CUSTOM")[:6].strip() + " CLN"
+            drive_prompt = re.sub(r"\b(clean|limpos?|dedilhado)\b", "", prompt, flags=re.IGNORECASE)
+            base_word = derive_patch_name(drive_prompt, "CUSTOM").strip().split(" ")[0][:6]
+            drv_cfg, drv_summary, drv_keys = self._synthesize_local_fallback(drive_prompt, target_slots[0])
+            drv_name = normalize_patch_name(f"{base_word} DRV", "CUSTOM DRV")
+            drv_cfg = PatchConfig(slot=target_slots[0], name=drv_name, effects=drv_cfg.effects)
+            drive_res = (drv_cfg, f"{llm_error_note}{drv_summary}", drv_keys)
+
+            clean_name = normalize_patch_name(f"{base_word} CLN", "CUSTOM CLN")
             clean_effects = [
-                EffectSlotInput(effect_id="ZNR", enabled=True, params={"DETCT": 0, "DEPTH": 100, "THRSH": 20, "DECAY": 0}),
-                EffectSlotInput(effect_id="TS_DRIVE", enabled=True, params={"GAIN": 5, "BOOST": 0, "TONE": 64, "VOL": 75}),
+                EffectSlotInput(effect_id="MS_800", enabled=True, params={"INPUT": 0, "BASS": 48, "MID": 62, "TREBLE": 66, "PRES": 54, "GAIN": 45, "VOL": 76}),
                 EffectSlotInput(effect_id="MS4X12", enabled=True, params={"MIC": 1, "D57_D421": 52, "HI": 58, "LO": 50}),
                 EffectSlotInput(effect_id="CHORUS", enabled=True, params={"DEPTH": 36, "RATE": 24, "TONE": 5, "MIX": 36}),
             ]
             clean_cfg = PatchConfig(
                 slot=target_slots[1],
-                name=normalize_patch_name(clean_name, "CLEAN CLN "),
+                name=clean_name,
                 effects=clean_effects,
             )
             clean_res = (
                 clean_cfg,
-                f"Timbre Clean ({clean_cfg.name.strip()}) sintetizado para o slot {target_slots[1]}: TS_DRIVE leve + MS4X12 + CHORUS.",
-                ["1-0", "3-0", "3-3"],
+                f"Timbre Clean ({clean_cfg.name.strip()}) sintetizado para o slot {target_slots[1]}: MS_800 (INPUT 0, GAIN 45) + MS4X12 + CHORUS.",
+                ["0-5", "2-0", "2-3"],
             )
             return [drive_res, clean_res]
 
-        return [self._synthesize_local_fallback(prompt, s) for s in target_slots]
+        fallback_results: list[tuple[PatchConfig, str, list[str]]] = []
+        for idx, s in enumerate(target_slots):
+            cfg, summary, keys = self._synthesize_local_fallback(prompt, s)
+            prefix = llm_error_note if idx == 0 else ""
+            fallback_results.append((cfg, f"{prefix}{summary}", keys))
+        return fallback_results
 
     def synthesize(self, prompt: str, slot: int) -> tuple[PatchConfig, str, list[str]] | None:
         results = self.synthesize_many(prompt, [slot])
@@ -577,7 +667,12 @@ class GenerateToneUseCase:
         if resolved_active is None:
             resolved_active = self._bridge._active_slot
         explicit_slots = extract_target_slots_from_prompt(prompt)
-        target_slots = explicit_slots if explicit_slots else [resolved_active]
+        if explicit_slots:
+            target_slots = explicit_slots
+        elif wants_dual_tone(prompt):
+            target_slots = infer_dual_target_slots(resolved_active)
+        else:
+            target_slots = [resolved_active]
         current_state = self._read_current_patch_state(resolved_active)
         synthesized = self.synthesize_many(
             prompt, target_slots, current_patch_state=current_state

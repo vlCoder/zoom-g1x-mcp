@@ -1,12 +1,14 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from application.use_cases.generate_tone import _load_dotenv_if_present
 from .routes.ai_routes import router as ai_router
 from .routes.patch_routes import router as patch_router
 from .routes.status_routes import router as status_router
 
 
 def create_app() -> FastAPI:
+    _load_dotenv_if_present()
     application = FastAPI(
         title="zoom-g1x-mcp Live Studio API",
         version="2.0.0",

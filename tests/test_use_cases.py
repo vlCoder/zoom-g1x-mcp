@@ -450,6 +450,36 @@ def test_gt_geq7_sysex_roundtrip_and_conversational_editing(memory_bridge):
     assert "GT_GEQ7" in [e["effectId"] for e in res_sertanejo.updated_patch["effects"]]
 
 
+def test_dual_slot_inference_and_musical_naming_without_explicit_slots(memory_bridge):
+    from application.use_cases.generate_tone import GenerateToneUseCase
+
+    bridge, _mem, _writes = memory_bridge
+    deployed: list[tuple[int, str, list[str]]] = []
+
+    def fake_deploy(cfg: PatchConfig, dry_run: bool = False) -> dict:
+        deployed.append((cfg.slot, cfg.name, [e.effect_id for e in cfg.effects]))
+        return {"status": "success", "slot": cfg.slot, "name": cfg.name}
+
+    prompt = (
+        "Eu quero que você crie os timbres da música Roller Coaster com alto ganho "
+        "e os limpos com as modulações"
+    )
+    with (
+        patch.object(bridge, "deploy_patch", side_effect=fake_deploy),
+        patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False),
+    ):
+        uc = GenerateToneUseCase(bridge)
+        res = uc.execute(prompt, active_slot=13)
+        assert res is not None
+        assert res["affected_slots"] == [13, 14]
+        assert [d[0] for d in deployed] == [13, 14]
+        assert deployed[0][1] == "ROLLER DRV"
+        assert deployed[1][1] == "ROLLER CLN"
+        assert "EU QUE" not in deployed[0][1]
+        # Clean fallback sempre inclui amp (MS_800) antes do MS4X12 + CHORUS
+        assert deployed[1][2] == ["MS_800", "MS4X12", "CHORUS"]
+
+
 def test_src_api_entrypoint_compatibility():
     from src.api import app
 
