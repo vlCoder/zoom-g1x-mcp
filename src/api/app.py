@@ -1,7 +1,17 @@
+import os
+import sys
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from application.use_cases.generate_tone import _load_dotenv_if_present
+_SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+try:
+    from src.application.use_cases.generate_tone import _load_dotenv_if_present
+except ImportError:
+    from application.use_cases.generate_tone import _load_dotenv_if_present
 from .routes.ai_routes import router as ai_router
 from .routes.patch_routes import router as patch_router
 from .routes.status_routes import router as status_router
