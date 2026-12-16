@@ -28,7 +28,7 @@ async def run_ai_prompt(body: AiPromptRequest) -> dict[str, Any]:
     requested_slot = body.active_slot if body.active_slot is not None else body.slot
     try:
         route_res = await run_midi(
-            intent_router.route, body.prompt, requested_slot, timeout=10.0
+            intent_router.route, body.prompt, requested_slot, timeout=30.0
         )
     except Exception as exc:
         await ws_manager.broadcast(

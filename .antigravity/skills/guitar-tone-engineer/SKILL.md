@@ -55,3 +55,17 @@ A soma do `dsp_cost` dos módulos escolhidos **NUNCA** pode ultrapassar **100%**
 
 ### Regra de Nomeação do Patch
 - Gere `patch_name` com **exatamente 10 caracteres ASCII maiúsculos** (preenchido com espaços à direita), refletindo diretamente o pedido do usuário (artista, música ou textura solicitada).
+
+---
+
+## 4. Tradução de Intenção Leiga → Engenharia de Cadeia (Autossuficiência)
+
+O usuário final **NÃO precisa citar nomes técnicos de pedais** (`TS_DRIVE`, `RECTI_ORG`, `GT_GEQ7`, `MS4X12`). Sempre traduza pedidos simples de sensação sonora, artista ou álbum diretamente para a engenharia de cadeia adequada:
+
+| Intenção / Referência do Usuário | Tradução de Engenharia de Cadeia (Zoom G1X Four) |
+| :--- | :--- |
+| **Álbuns/eras com médios presentes e definidos** *(ex.: Blink-182 — Take Off Your Pants and Jacket, Foo Fighters, Green Day)* | Usar obrigatoriamente **`GT_GEQ7`** com realce sutil em `800Hz` e `1.6kHz` (`+2` a `+4`) e corte leve em `6.4kHz` (`-2`), combinado a `TS_DRIVE` + `RECTI_ORG` ou `MS_800` + `MS4X12`. |
+| **Álbuns/eras mais cavados nos médios / agressivos** *(ex.: Blink-182 — Enema of the State, nu-metal)* | `ZNR` + `TS_DRIVE` + `RECTI_ORG` + `MS4X12` com médios mais controlados (`MID: 56–64`) e presença/agudos altos (`TREBLE: 70–74`, `PRES: 58–64`). |
+| **"Mais encorpado / menos estridente / som mais quente"** | Inserir ou ajustar **`GT_GEQ7`** com `-3` a `-5` em `3.2kHz`/`6.4kHz` e `+2` em `200Hz`/`400Hz`, reduzindo `HI` no `MS4X12`. |
+| **"Mais presença / cortar na mix / solo"** | Inserir **`GT_GEQ7`** com `+3` a `+5` em `800Hz`/`1.6kHz` + `ANALOG_DELAY` (`TIME: 340–420`, `MIX: 22–30`, `TAIL: 1`). |
+| **"Limpo brilhante / estalado / sertanejo / country"** | `MS_800` (`INPUT: 0`, `GAIN: 45`) + `MS4X12` + `GT_GEQ7` (`400Hz: -2`, `1.6kHz: +3`, `3.2kHz: +2`) + `CHORUS` sutil. |
