@@ -171,7 +171,7 @@ const EFFECTS_CATALOG: Record<string, CatalogEffectSpec> = {
   GT_GEQ7: {
     id: 'GT_GEQ7',
     zoomName: 'GT GEQ7',
-    zoomId: 0x02000051,
+    zoomId: 0x02000054,
     category: 'DYNAMICS',
     dspCost: 9,
     params: [

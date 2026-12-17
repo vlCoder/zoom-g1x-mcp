@@ -151,7 +151,7 @@ EFFECTS_CATALOG: Dict[str, EffectSpec] = {
     "GT_GEQ7": EffectSpec(
         id="GT_GEQ7",
         zoom_name="GT GEQ7",
-        zoom_id=0x02000051,
+        zoom_id=0x02000054,
         category="DYNAMICS",
         dsp_cost=9,
         params=[

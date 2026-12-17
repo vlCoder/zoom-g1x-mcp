@@ -355,9 +355,9 @@ def test_gt_geq7_sysex_roundtrip_and_conversational_editing(memory_bridge):
 
     bridge, _mem, _writes = memory_bridge
 
-    # Confirma ausência de colisão de zoom_id entre AUTO_WAH (0x02000010) e GT_GEQ7 (0x02000051)
+    # Confirma ausência de colisão de zoom_id entre AUTO_WAH (0x02000010) e GT_GEQ7 (0x02000054)
     assert EFFECTS_CATALOG["AUTO_WAH"].zoom_id == 0x02000010
-    assert EFFECTS_CATALOG["GT_GEQ7"].zoom_id == 0x02000051
+    assert EFFECTS_CATALOG["GT_GEQ7"].zoom_id == 0x02000054
 
     # 1) GT_GEQ7 com boost em 800Hz (+4) e 1.6kHz (+5) e cortes negativos (-2) -> round-trip binário PTCF/SysEx 0x45
     geq_cfg = PatchConfig(
